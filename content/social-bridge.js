@@ -274,9 +274,10 @@
       if (captionBox && igText && setEditableValue(captionBox, igText)) filled.push('caption');
     } else if (platform === 'linkedin') {
       const postBox = firstVisible([
-        'div.share-creation-state__text-editor div.ql-editor',
         'div[role="dialog"] div.ql-editor[contenteditable="true"]',
         'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+        'div[role="dialog"] div[contenteditable="true"]',
+        'div.share-creation-state__text-editor div.ql-editor',
         'div.ql-editor[contenteditable="true"]'
       ]);
       const liText = [title, fullCaption].filter(Boolean).join('\n\n');
@@ -376,6 +377,36 @@
     return null;
   }
 
+  async function ensureLinkedInPostDialogOpen() {
+    const dialogSelectors = [
+      'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+      'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+      'div[role="dialog"] div[contenteditable="true"]'
+    ];
+    let postBox = firstVisible(dialogSelectors);
+    if (postBox) return postBox;
+
+    const directBtn = await waitForSelector([
+      'button.share-box-feed-entry__trigger',
+      'button[aria-label*="Start a post" i]',
+      'button[aria-label*="Create a post" i]',
+      '.share-box-feed-entry__closed-share-box button',
+      '.share-box-feed-entry__top-bar button'
+    ], 3500);
+    let startPostBtn = directBtn;
+
+    if (!startPostBtn) {
+      const textHit = await waitByText('button, div[role="button"], span', /^(start a post|create a post)$/i, 3000);
+      startPostBtn = textHit?.closest?.('button, [role="button"]') || textHit;
+    }
+
+    if (startPostBtn) {
+      startPostBtn.click();
+      postBox = await waitForSelector(dialogSelectors, 6000);
+    }
+    return postBox;
+  }
+
   async function ensureUploadDialogOpen(platform) {
     if (findFileInput(platform)) return true;
 
@@ -413,25 +444,7 @@
     }
 
     if (platform === 'linkedin') {
-      let postBox = firstVisible([
-        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-        'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
-      ]);
-      if (!postBox) {
-        const startPostBtn =
-          (await waitForSelector([
-            'button.share-box-feed-entry__trigger',
-            'button[aria-label*="Start a post" i]',
-            '.share-box-feed-entry__closed-share-box button'
-          ], 5000)) || (await waitByText('button, div[role="button"]', /^start a post$/i, 2000));
-        if (startPostBtn) {
-          startPostBtn.click();
-          postBox = await waitForSelector([
-            'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-            'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
-          ], 6000);
-        }
-      }
+      await ensureLinkedInPostDialogOpen();
       if (!findFileInput('linkedin')) {
         const mediaBtn = await waitForSelector([
           'div[role="dialog"] button[aria-label*="Add media" i]',
@@ -520,25 +533,7 @@
     const notes = [];
 
     if (platform === 'linkedin') {
-      let postBox = firstVisible([
-        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-        'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
-      ]);
-      if (!postBox) {
-        const startPostBtn =
-          (await waitForSelector([
-            'button.share-box-feed-entry__trigger',
-            'button[aria-label*="Start a post" i]',
-            '.share-box-feed-entry__closed-share-box button'
-          ], 5000)) || (await waitByText('button, div[role="button"]', /^start a post$/i, 2000));
-        if (startPostBtn) {
-          startPostBtn.click();
-          postBox = await waitForSelector([
-            'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-            'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
-          ], 6000);
-        }
-      }
+      await ensureLinkedInPostDialogOpen();
 
       if (media?.base64) {
         const fileRes = await attachMediaFile(media);

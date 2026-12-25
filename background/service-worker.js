@@ -143,7 +143,7 @@ async function getOrOpenPlatformTab(platform) {
   const matchPatterns = {
     youtube: ['https://studio.youtube.com/*'],
     instagram: ['https://www.instagram.com/*'],
-    linkedin: ['https://www.linkedin.com/*']
+    linkedin: ['https://www.linkedin.com/feed/*']
   };
   const existing = await chrome.tabs.query({ url: matchPatterns[normalized] || [] });
   if (existing.length > 0 && existing[0].id) {
