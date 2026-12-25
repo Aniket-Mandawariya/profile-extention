@@ -204,6 +204,13 @@ body {
   white-space: nowrap;
 }
 
+.quick-api-card {
+  padding: 9px 10px;
+  gap: 6px;
+  border-color: rgba(129, 140, 248, 0.45);
+  background: rgba(99, 102, 241, 0.12);
+}
+
 .tab {
   border: none;
   background: transparent;

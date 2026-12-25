@@ -95,22 +95,26 @@ async function refreshCloudStatus() {
   const hasUserKey = Boolean(state.settings?.aiApiKey?.trim());
   const userProv = (state.settings?.aiProvider || 'gemini').toUpperCase();
 
+  const isTypingQuick = document.activeElement === $('quickGeminiKeyInput');
+  if (!isTypingQuick) {
+    $('quickApiBar').classList.toggle('hidden', hasUserKey || state.settings?.aiProvider === 'server');
+  }
+
+  if (hasUserKey && state.settings?.aiProvider !== 'server') {
+    badge.textContent = `Your ${userProv} Key ✓`;
+    return null;
+  }
+
   try {
     const { health } = await sendBg({ type: 'CHECK_CLOUD' });
-    if (hasUserKey && state.settings?.aiProvider !== 'server') {
-      badge.textContent = `Cloud + Your ${userProv} API`;
-    } else if (health.aiConfigured) {
+    if (health.aiConfigured) {
       badge.textContent = `Cloud • ${(health.defaultProvider || 'AI').toUpperCase()}`;
     } else {
-      badge.textContent = 'Cloud • Demo (add API key)';
+      badge.textContent = 'Demo Mode (add Gemini key)';
     }
     return health;
   } catch {
-    if (hasUserKey && state.settings?.aiProvider !== 'server') {
-      badge.textContent = `Direct • ${userProv} API`;
-    } else {
-      badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add API key)' : 'Cloud Offline';
-    }
+    badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add Gemini key)' : 'No API Key';
     return null;
   }
 }
@@ -297,23 +301,37 @@ async function runCompleteAutomate() {
   const btn = $('runAutomateBtn');
   setLoading(btn, true, 'Automating...');
   try {
+    // Generate AI metadata locally in the extension using the user's own UI API key
+    // so the user's API key never needs to be sent to or stored on the backend server.
+    const aiRes = await sendBg({
+      type: 'RUN_AI',
+      task: 'upload_pack',
+      payload: {
+        platform: platforms[0] || 'youtube',
+        language: $('uploadLanguage').value,
+        tone: $('uploadTone').value,
+        topic: $('uploadTopic').value,
+        mediaName: state.selectedFile?.name || '',
+        mediaType: state.selectedFile?.type || '',
+        mediaSize: state.selectedFile ? formatBytes(state.selectedFile.size) : '',
+        pageSummary: state.pageData
+          ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
+          : {}
+      }
+    });
+
+    const generated = aiRes.data || {};
     const form = new FormData();
     if (state.selectedFile) form.append('media', state.selectedFile);
     form.append('platforms', JSON.stringify(platforms));
     form.append('topic', $('uploadTopic').value);
     form.append('language', $('uploadLanguage').value);
     form.append('tone', $('uploadTone').value);
-    form.append('creatorNiche', state.settings?.creatorNiche || '');
-    form.append('brandVoice', state.settings?.brandVoice || '');
-    form.append(
-      'userAi',
-      JSON.stringify({
-        provider: state.settings?.aiProvider || 'gemini',
-        apiKey: state.settings?.aiApiKey?.trim() || '',
-        model: state.settings?.aiModel?.trim() || ''
-      })
-    );
-    form.append('autoGenerate', 'true');
+    form.append('title', generated.title || '');
+    form.append('caption', generated.caption || '');
+    form.append('hashtags', generated.hashtags || '');
+    form.append('tags', generated.tags || '');
+    form.append('autoGenerate', 'false');
     if ($('autoScheduleAt').value) {
       form.append('scheduledAt', new Date($('autoScheduleAt').value).toISOString());
     }
@@ -567,6 +585,7 @@ async function loadSettings() {
   state.settings = s;
   $('setAiProvider').value = s.aiProvider || 'gemini';
   $('setAiApiKey').value = s.aiApiKey || '';
+  $('quickGeminiKeyInput').value = s.aiApiKey || '';
   $('setAiModel').value = s.aiModel || '';
   $('setBackendUrl').value = s.backendUrl || 'http://localhost:8787';
   $('setAccessToken').value = s.accessToken || '';
@@ -642,6 +661,21 @@ function wireEvents() {
     input.type = isPass ? 'text' : 'password';
     $('toggleExtKeyBtn').textContent = isPass ? 'Hide' : 'Show';
   });
+
+  $('quickGeminiKeyInput').addEventListener('input', (e) => {
+    const val = e.target.value;
+    $('setAiApiKey').value = val;
+    if (val.trim()) {
+      $('setAiProvider').value = 'gemini';
+    }
+    $('quickSaveBadge').textContent = 'Auto-saved ✓';
+    autoSaveSettings(true);
+  });
+  $('quickGeminiKeyInput').addEventListener('blur', () => refreshCloudStatus());
+  $('setAiApiKey').addEventListener('input', (e) => {
+    $('quickGeminiKeyInput').value = e.target.value;
+  });
+  $('quickOpenApiBtn').addEventListener('click', () => switchTab('settings'));
 
   $('scanBtn').addEventListener('click', () => scanActivePage(false));
   $('rescanBtn2').addEventListener('click', () => scanActivePage(false));
