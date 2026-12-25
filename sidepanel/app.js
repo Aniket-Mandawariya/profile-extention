@@ -240,37 +240,67 @@ async function attachSelectedFileToPage() {
 
 async function generateUploadPack() {
   const btn = $('generateUploadBtn');
-  setLoading(btn, true, 'Generating...');
+  setLoading(btn, true, 'Running...');
   try {
-    const res = await sendBg({
+    const platform = $('uploadPlatform').value;
+    const file = state.selectedFile;
+    let mediaJobId = '';
+    let oversizedMedia = false;
+
+    if (file) {
+      if (file.size <= 30 * 1024 * 1024) {
+        mediaJobId = `manual-${crypto.randomUUID()}`;
+        await saveMediaBlob(mediaJobId, file);
+      } else {
+        oversizedMedia = true;
+      }
+    }
+
+    const aiRes = await sendBg({
       type: 'RUN_AI',
       task: 'upload_pack',
       payload: {
-        platform: $('uploadPlatform').value,
+        platform,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
         topic: $('uploadTopic').value,
-        mediaName: state.selectedFile?.name || '',
-        mediaType: state.selectedFile?.type || '',
-        mediaSize: state.selectedFile ? formatBytes(state.selectedFile.size) : '',
+        mediaName: file?.name || '',
+        mediaType: file?.type || '',
+        mediaSize: file ? formatBytes(file.size) : '',
         pageSummary: state.pageData
           ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
           : {}
       }
     });
 
-    const data = res.data;
-    $('outTitle').value = data.title || '';
-    $('outCaption').value = data.caption || '';
-    $('outHashtags').value = data.hashtags || '';
-    $('outTags').value = data.tags || '';
-    $('outTipBox').textContent = [
-      data.thumbnailIdea ? `Thumbnail / Visual: ${data.thumbnailIdea}` : '',
-      data.bestTimeTip ? `Note: ${data.bestTimeTip}` : ''
-    ].filter(Boolean).join('\n');
+    const data = aiRes.data || {};
+    const content = {
+      title: data.title || '',
+      caption: data.caption || '',
+      hashtags: data.hashtags || '',
+      tags: data.tags || ''
+    };
 
-    $('uploadResult').classList.remove('hidden');
-    showBanner(data.isDemo ? 'Generated in Demo Mode (enter your Gemini API key above).' : `Generated with ${(data.provider || 'AI').toUpperCase()}!`);
+    const runRes = await sendBg({
+      type: 'RUN_MANUAL_IN_BROWSER',
+      payload: {
+        platform,
+        mediaJobId,
+        content
+      }
+    });
+
+    const notes = runRes.notes?.join(', ') || runRes.status || 'done';
+    const mediaLabel = file?.name || '';
+
+    resetComposerAfterRun();
+    await scanActivePage(true);
+
+    showBanner(
+      oversizedMedia
+        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
+        : `${platform}: ${notes} — review & click Publish (refreshed)`
+    );
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {
@@ -388,56 +418,6 @@ async function runCompleteAutomate() {
           ? `Opened dialog (${summaryNotes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
           : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
       job.status === 'failed' ? 'error' : 'success'
-    );
-  } catch (err) {
-    showBanner(err.message, 'error');
-  } finally {
-    setLoading(btn, false);
-  }
-}
-
-async function autofillUploadOnPage() {
-  const btn = $('autofillAllBtn');
-  setLoading(btn, true, 'Uploading & Filling...');
-  try {
-    const platform = $('uploadPlatform').value;
-    const file = state.selectedFile;
-    let mediaJobId = '';
-    let oversizedMedia = false;
-
-    if (file) {
-      if (file.size <= 30 * 1024 * 1024) {
-        mediaJobId = `manual-${crypto.randomUUID()}`;
-        await saveMediaBlob(mediaJobId, file);
-      } else {
-        oversizedMedia = true;
-      }
-    }
-
-    const res = await sendBg({
-      type: 'RUN_MANUAL_IN_BROWSER',
-      payload: {
-        platform,
-        mediaJobId,
-        content: {
-          title: $('outTitle').value,
-          caption: $('outCaption').value,
-          hashtags: $('outHashtags').value,
-          tags: $('outTags').value
-        }
-      }
-    });
-
-    const notes = res.notes?.join(', ') || res.status || 'done';
-    const mediaLabel = file?.name || '';
-
-    resetComposerAfterRun();
-    await scanActivePage(true);
-
-    showBanner(
-      oversizedMedia
-        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
-        : `${platform}: ${notes} — review & click Publish on the site`
     );
   } catch (err) {
     showBanner(err.message, 'error');
@@ -755,7 +735,6 @@ function wireEvents() {
 
   $('generateUploadBtn').addEventListener('click', generateUploadPack);
   $('runAutomateBtn').addEventListener('click', runCompleteAutomate);
-  $('autofillAllBtn').addEventListener('click', autofillUploadOnPage);
 
   $('auditProfileBtn').addEventListener('click', auditProfile);
   $('generateRepliesBtn').addEventListener('click', generateReplies);
