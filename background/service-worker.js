@@ -135,7 +135,7 @@ function waitForTabReady(tabId, timeoutMs = 15000) {
 
 async function getOrOpenPlatformTab(platform) {
   const matchPatterns = {
-    youtube: ['https://studio.youtube.com/*', 'https://www.youtube.com/*'],
+    youtube: ['https://studio.youtube.com/*'],
     instagram: ['https://www.instagram.com/*'],
     linkedin: ['https://www.linkedin.com/*']
   };
@@ -145,7 +145,7 @@ async function getOrOpenPlatformTab(platform) {
     await chrome.tabs.update(tab.id, { active: true });
     return tab;
   }
-  const created = await chrome.tabs.create({ url: PLATFORM_URLS[platform] || 'https://www.youtube.com/', active: true });
+  const created = await chrome.tabs.create({ url: PLATFORM_URLS[platform] || 'https://studio.youtube.com/', active: true });
   await waitForTabReady(created.id);
   return created;
 }
@@ -196,7 +196,7 @@ async function executeLocalAutomationJob(jobId) {
     let mediaPayload = null;
     if (job.hasMediaBlob) {
       const stored = await getMediaBlob(jobId);
-      if (stored?.blob && stored.size <= 15 * 1024 * 1024) {
+      if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
         mediaPayload = {
           name: stored.name,
           mimeType: stored.mimeType,

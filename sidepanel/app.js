@@ -207,10 +207,10 @@ async function attachSelectedFileToPage() {
   const file = state.selectedFile;
   if (!file) return;
 
-  const MAX_BRIDGE_BYTES = 15 * 1024 * 1024;
+  const MAX_BRIDGE_BYTES = 30 * 1024 * 1024;
   if (file.size > MAX_BRIDGE_BYTES) {
     showBanner(
-      `File is ${formatBytes(file.size)}. Drop large videos directly into the site's upload box, then click Autofill on Page.`,
+      `File is ${formatBytes(file.size)}. For videos over 30 MB, drag/select it directly in the site's upload box, then click Autofill on Page.`,
       'error'
     );
     return;
@@ -291,10 +291,15 @@ async function runCompleteAutomate() {
     const jobId = crypto.randomUUID();
     const file = state.selectedFile;
     let hasMediaBlob = false;
+    let oversizedMedia = false;
 
-    if (file && file.size <= 15 * 1024 * 1024) {
-      await saveMediaBlob(jobId, file);
-      hasMediaBlob = true;
+    if (file) {
+      if (file.size <= 30 * 1024 * 1024) {
+        await saveMediaBlob(jobId, file);
+        hasMediaBlob = true;
+      } else {
+        oversizedMedia = true;
+      }
     }
 
     const scheduledVal = $('autoScheduleAt').value;
@@ -354,10 +359,16 @@ async function runCompleteAutomate() {
     });
 
     const job = res.job;
+    const summaryNotes = Object.entries(job.results || {})
+      .map(([p, r]) => `${p}: ${r.notes?.join(', ') || r.status || r.error || 'done'}`)
+      .join(' | ');
     showBanner(
       isScheduled
         ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
-        : `Browser automation: ${job.status} (${platforms.join(', ')})`
+        : oversizedMedia
+          ? `Opened dialog (${summaryNotes}). Drop "${file.name}" (>30 MB) into the site's upload box, then click Autofill.`
+          : `${job.status}: ${summaryNotes || platforms.join(', ')}`,
+      job.status === 'failed' ? 'error' : 'success'
     );
   } catch (err) {
     showBanner(err.message, 'error');
