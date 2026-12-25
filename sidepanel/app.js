@@ -398,18 +398,47 @@ async function runCompleteAutomate() {
 
 async function autofillUploadOnPage() {
   const btn = $('autofillAllBtn');
-  setLoading(btn, true, 'Filling...');
+  setLoading(btn, true, 'Uploading & Filling...');
   try {
+    const platform = $('uploadPlatform').value;
+    const file = state.selectedFile;
+    let mediaJobId = '';
+    let oversizedMedia = false;
+
+    if (file) {
+      if (file.size <= 30 * 1024 * 1024) {
+        mediaJobId = `manual-${crypto.randomUUID()}`;
+        await saveMediaBlob(mediaJobId, file);
+      } else {
+        oversizedMedia = true;
+      }
+    }
+
     const res = await sendBg({
-      type: 'AUTOFILL_UPLOAD',
+      type: 'RUN_MANUAL_IN_BROWSER',
       payload: {
-        title: $('outTitle').value,
-        caption: $('outCaption').value,
-        hashtags: $('outHashtags').value,
-        tags: $('outTags').value
+        platform,
+        mediaJobId,
+        content: {
+          title: $('outTitle').value,
+          caption: $('outCaption').value,
+          hashtags: $('outHashtags').value,
+          tags: $('outTags').value
+        }
       }
     });
-    showBanner(`Filled ${(res.filled || []).join(', ')} on the active page.`);
+
+    const notes = res.notes?.join(', ') || res.status || 'done';
+    const mediaLabel = file?.name || '';
+
+    resetComposerAfterRun();
+    await scanActivePage(true);
+
+    showBanner(
+      oversizedMedia
+        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
+        : `${platform}: ${notes} — review & click Publish on the site`
+    );
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {

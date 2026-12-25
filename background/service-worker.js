@@ -134,20 +134,38 @@ function waitForTabReady(tabId, timeoutMs = 15000) {
 }
 
 async function getOrOpenPlatformTab(platform) {
+  if (platform === 'web') {
+    const active = await getActiveTab();
+    if (!active?.id) throw new Error('No active browser tab found.');
+    return active;
+  }
+  const normalized = platform === 'youtube_studio' ? 'youtube' : platform;
   const matchPatterns = {
     youtube: ['https://studio.youtube.com/*'],
     instagram: ['https://www.instagram.com/*'],
     linkedin: ['https://www.linkedin.com/*']
   };
-  const existing = await chrome.tabs.query({ url: matchPatterns[platform] || [] });
+  const existing = await chrome.tabs.query({ url: matchPatterns[normalized] || [] });
   if (existing.length > 0 && existing[0].id) {
     const tab = existing[0];
     await chrome.tabs.update(tab.id, { active: true });
     return tab;
   }
-  const created = await chrome.tabs.create({ url: PLATFORM_URLS[platform] || 'https://studio.youtube.com/', active: true });
+  const created = await chrome.tabs.create({ url: PLATFORM_URLS[normalized] || 'https://studio.youtube.com/', active: true });
   await waitForTabReady(created.id);
   return created;
+}
+
+async function runBrowserStepForPlatform({ platform, content, mediaPayload, autoSubmit }) {
+  const tab = await getOrOpenPlatformTab(platform);
+  return sendToTab(tab.id, tab.url, {
+    type: 'RUN_BROWSER_AUTOMATE',
+    payload: {
+      content,
+      media: mediaPayload,
+      autoSubmit: Boolean(autoSubmit)
+    }
+  });
 }
 
 async function blobToBase64(blob) {
@@ -211,14 +229,11 @@ async function executeLocalAutomationJob(jobId) {
 
     for (const platform of job.platforms || []) {
       try {
-        const tab = await getOrOpenPlatformTab(platform);
-        const res = await sendToTab(tab.id, tab.url, {
-          type: 'RUN_BROWSER_AUTOMATE',
-          payload: {
-            content,
-            media: mediaPayload,
-            autoSubmit: Boolean(job.autoSubmit)
-          }
+        const res = await runBrowserStepForPlatform({
+          platform,
+          content,
+          mediaPayload,
+          autoSubmit: Boolean(job.autoSubmit)
         });
         results[platform] = res;
         if (res?.status === 'auto_posted') anyAutoPosted = true;
@@ -335,6 +350,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const jobs = (await getJobs()).filter((j) => j.id !== id);
         await saveJobs(jobs);
         sendResponse({ ok: true });
+        break;
+      }
+
+      case 'RUN_MANUAL_IN_BROWSER': {
+        const { platform, content, mediaJobId } = message.payload || {};
+        let mediaPayload = null;
+        if (mediaJobId) {
+          const stored = await getMediaBlob(mediaJobId);
+          if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
+            mediaPayload = {
+              name: stored.name,
+              mimeType: stored.mimeType,
+              base64: await blobToBase64(stored.blob)
+            };
+          }
+          await deleteMediaBlob(mediaJobId).catch(() => {});
+        }
+        const result = await runBrowserStepForPlatform({
+          platform: platform || 'web',
+          content: content || {},
+          mediaPayload,
+          autoSubmit: false
+        });
+        sendResponse(result);
         break;
       }
 
