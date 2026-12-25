@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: nexus-cloud-backend
+    name: nexus-api-server
     runtime: node
     rootDir: backend
     buildCommand: echo "No build step required"
@@ -9,27 +9,3 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: DEFAULT_AI_PROVIDER
-        value: gemini
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: NEXUS_ACCESS_TOKEN
-        generateValue: true
-      - key: YOUTUBE_CLIENT_ID
-        sync: false
-      - key: YOUTUBE_CLIENT_SECRET
-        sync: false
-      - key: META_APP_ID
-        sync: false
-      - key: META_APP_SECRET
-        sync: false
-      - key: LINKEDIN_CLIENT_ID
-        sync: false
-      - key: LINKEDIN_CLIENT_SECRET
-        sync: false

@@ -182,8 +182,10 @@ body {
   background: rgba(148, 163, 184, 0.2);
 }
 
-.badge.published { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
-.badge.simulated { background: rgba(99, 102, 241, 0.25); color: #c7d2fe; }
+.badge.published,
+.badge.auto_posted { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
+.badge.simulated,
+.badge.autofilled { background: rgba(99, 102, 241, 0.25); color: #c7d2fe; }
 .badge.scheduled { background: rgba(245, 158, 11, 0.25); color: #fde68a; }
 .badge.failed { background: rgba(239, 68, 68, 0.25); color: #fecaca; }
 

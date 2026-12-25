@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Nexus — AI Social & Page Manager",
-  "version": "2.1.0",
-  "description": "AI copilot & automation side panel to manage public profiles, auto-publish videos/posts, and reply across YouTube, Instagram, LinkedIn, and the web.",
+  "version": "3.0.0",
+  "description": "Browser-native AI copilot & automation side panel using your own Gemini/AI key to manage profiles, auto-fill/auto-post videos & posts, and reply on YouTube, Instagram, LinkedIn, and the web.",
   "permissions": [
     "sidePanel",
     "activeTab",
     "scripting",
     "storage",
-    "tabs"
+    "tabs",
+    "alarms"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",

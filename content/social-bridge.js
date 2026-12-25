@@ -2,6 +2,8 @@
   if (window.__nexusBridgeLoaded) return;
   window.__nexusBridgeLoaded = true;
 
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
   function detectPlatform() {
     const host = location.hostname.toLowerCase();
     if (host.includes('studio.youtube.com')) return 'youtube_studio';
@@ -27,6 +29,16 @@
       for (const el of nodes) {
         if (isVisible(el)) return el;
       }
+    }
+    return null;
+  }
+
+  async function waitForSelector(selectors, timeoutMs = 6000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = firstVisible(selectors);
+      if (found) return found;
+      await sleep(250);
     }
     return null;
   }
@@ -58,7 +70,7 @@
     setTimeout(() => {
       toast.style.opacity = '0';
       setTimeout(() => toast.remove(), 260);
-    }, 2600);
+    }, 2800);
   }
 
   function setEditableValue(el, value) {
@@ -211,9 +223,7 @@
         '[aria-label*="Add a title" i]',
         '[aria-label*="title" i][contenteditable="true"]'
       ]);
-      if (titleBox && title) {
-        if (setEditableValue(titleBox, title)) filled.push('title');
-      }
+      if (titleBox && title && setEditableValue(titleBox, title)) filled.push('title');
 
       const descBox = firstVisible([
         '#description-textarea #textbox',
@@ -221,18 +231,14 @@
         '[aria-label*="Tell viewers" i]',
         '[aria-label*="description" i][contenteditable="true"]'
       ]);
-      if (descBox && fullCaption) {
-        if (setEditableValue(descBox, fullCaption)) filled.push('description');
-      }
+      if (descBox && fullCaption && setEditableValue(descBox, fullCaption)) filled.push('description');
 
       const tagsInput = firstVisible([
         '#tags-container input',
         'input[aria-label*="Tags" i]',
         'input[placeholder*="tag" i]'
       ]);
-      if (tagsInput && tags) {
-        if (setEditableValue(tagsInput, tags)) filled.push('tags');
-      }
+      if (tagsInput && tags && setEditableValue(tagsInput, tags)) filled.push('tags');
     } else if (platform === 'instagram') {
       const captionBox = firstVisible([
         'div[role="dialog"] div[aria-label*="Write a caption" i]',
@@ -242,9 +248,7 @@
         'textarea[aria-label*="caption" i]'
       ]);
       const igText = [title, fullCaption].filter(Boolean).join('\n\n');
-      if (captionBox && igText) {
-        if (setEditableValue(captionBox, igText)) filled.push('caption');
-      }
+      if (captionBox && igText && setEditableValue(captionBox, igText)) filled.push('caption');
     } else if (platform === 'linkedin') {
       const postBox = firstVisible([
         'div.share-creation-state__text-editor div.ql-editor',
@@ -253,21 +257,14 @@
         'div.ql-editor[contenteditable="true"]'
       ]);
       const liText = [title, fullCaption].filter(Boolean).join('\n\n');
-      if (postBox && liText) {
-        if (setEditableValue(postBox, liText)) filled.push('post');
-      }
+      if (postBox && liText && setEditableValue(postBox, liText)) filled.push('post');
     }
 
-    // Generic fallback to currently focused or first visible composer box
     if (filled.length === 0) {
       const active = document.activeElement;
       const target =
         (active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT') && active) ||
-        firstVisible([
-          'div[role="textbox"][contenteditable="true"]',
-          '[contenteditable="true"]',
-          'textarea'
-        ]);
+        firstVisible(['div[role="textbox"][contenteditable="true"]', '[contenteditable="true"]', 'textarea']);
       const combined = [title, fullCaption].filter(Boolean).join('\n\n');
       if (target && combined && setEditableValue(target, combined)) {
         filled.push('active field');
@@ -282,6 +279,168 @@
       ok: false,
       error: 'No open upload or post box found on this page. Open the Create / Upload dialog first, or copy from the panel.'
     };
+  }
+
+  function attachMediaFile({ name, mimeType, base64 }) {
+    const fileInput = document.querySelector('input[type="file"]');
+    if (!fileInput) {
+      return {
+        ok: false,
+        error: 'No file upload input is open on this page yet. Click Create / Upload on the site first.'
+      };
+    }
+
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    const file = new File([bytes], name || 'nexus-upload', { type: mimeType || 'application/octet-stream' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    showToast(`Attached ${file.name}`);
+    return { ok: true, fileName: file.name };
+  }
+
+  /**
+   * Browser-native automation: opens the platform composer if needed, attaches media,
+   * autofills generated metadata, and optionally clicks Post/Publish on LinkedIn.
+   */
+  async function runBrowserAutomation({ content, media, autoSubmit }) {
+    const platform = detectPlatform();
+    const notes = [];
+
+    if (platform === 'linkedin') {
+      let postBox = firstVisible([
+        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
+      ]);
+      if (!postBox) {
+        const startPostBtn = firstVisible([
+          'button.share-box-feed-entry__trigger',
+          'button[aria-label*="Start a post" i]',
+          '.share-box-feed-entry__closed-share-box button'
+        ]);
+        if (startPostBtn) {
+          startPostBtn.click();
+          postBox = await waitForSelector([
+            'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+            'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
+          ], 5000);
+        }
+      }
+
+      if (media?.base64) {
+        const fileRes = attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          await sleep(800);
+        }
+      }
+
+      const fillRes = autofillUpload(content || {});
+      if (!fillRes.ok) return fillRes;
+      notes.push(...fillRes.filled);
+
+      if (autoSubmit) {
+        await sleep(500);
+        const postBtn = firstVisible([
+          'div[role="dialog"] button.share-actions__primary-action:not([disabled])',
+          'div[role="dialog"] button[aria-label="Post"]:not([disabled])'
+        ]);
+        if (postBtn) {
+          postBtn.click();
+          showToast('Auto-posted on LinkedIn!');
+          return { ok: true, status: 'auto_posted', notes };
+        }
+      }
+
+      showToast('LinkedIn post ready — review & click Post');
+      return { ok: true, status: 'autofilled', notes };
+    }
+
+    if (platform === 'youtube_studio') {
+      const createBtn = firstVisible(['ytcp-button#create-icon', '#create-icon']);
+      if (createBtn && !document.querySelector('ytcp-uploads-dialog')) {
+        createBtn.click();
+        await sleep(450);
+        const uploadItem = firstVisible(['#text-item-0', 'tp-yt-paper-item[test-id="upload"]']);
+        if (uploadItem) uploadItem.click();
+        await sleep(700);
+      }
+
+      if (media?.base64) {
+        const fileRes = attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 7000);
+        }
+      }
+
+      const fillRes = autofillUpload(content || {});
+      if (fillRes.ok) {
+        notes.push(...fillRes.filled);
+        showToast('YouTube Studio filled — select visibility & Publish');
+        return { ok: true, status: 'autofilled', notes };
+      }
+
+      showToast('YouTube Upload opened — drop your video file, then click Autofill');
+      return {
+        ok: true,
+        status: 'ready_for_file',
+        notes: ['Upload dialog opened; drop large video file to complete.']
+      };
+    }
+
+    if (platform === 'instagram') {
+      const createIcon = firstVisible([
+        'a[href="#"] svg[aria-label="New post"]',
+        '[aria-label="New post"]',
+        'svg[aria-label="New post"]'
+      ]);
+      if (createIcon && !document.querySelector('div[role="dialog"] input[type="file"]')) {
+        const clickable = createIcon.closest('a, button, div[role="button"]') || createIcon;
+        clickable.click();
+        await sleep(700);
+      }
+
+      if (media?.base64) {
+        const fileRes = attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          // Advance Next -> Next on Instagram Create modal if present
+          for (let step = 0; step < 2; step += 1) {
+            await sleep(700);
+            const nextBtn = Array.from(document.querySelectorAll('div[role="dialog"] button, div[role="dialog"] div[role="button"]'))
+              .find((el) => isVisible(el) && /^(next|share)$/i.test((el.innerText || '').trim()));
+            if (nextBtn && (nextBtn.innerText || '').trim().toLowerCase() === 'next') {
+              nextBtn.click();
+            } else {
+              break;
+            }
+          }
+          await waitForSelector(['div[role="dialog"] div[aria-label*="Write a caption" i]', 'div[role="dialog"] textarea'], 4000);
+        }
+      }
+
+      const fillRes = autofillUpload(content || {});
+      if (fillRes.ok) {
+        notes.push(...fillRes.filled);
+        showToast('Instagram post ready — click Share');
+        return { ok: true, status: 'autofilled', notes };
+      }
+
+      showToast('Instagram Create opened — select media, then click Autofill');
+      return { ok: true, status: 'ready_for_file', notes: ['Create modal opened.'] };
+    }
+
+    const fallbackFill = autofillUpload(content || {});
+    return fallbackFill.ok ? { ok: true, status: 'autofilled', notes: fallbackFill.filled } : fallbackFill;
   }
 
   function fillReply(text) {
@@ -346,34 +505,8 @@
     };
   }
 
-  function attachMediaFile({ name, mimeType, base64 }) {
-    const fileInput = document.querySelector('input[type="file"]');
-    if (!fileInput) {
-      return {
-        ok: false,
-        error: 'No file upload input is open on this page yet. Click Create / Upload on the site first.'
-      };
-    }
-
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    const file = new File([bytes], name || 'nexus-upload', { type: mimeType || 'application/octet-stream' });
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    fileInput.files = dt.files;
-    fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-
-    showToast(`Attached ${file.name}`);
-    return { ok: true, fileName: file.name };
-  }
-
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    try {
+    (async () => {
       switch (message?.type) {
         case 'SCAN_PAGE':
           sendResponse({ ok: true, data: scanPage() });
@@ -390,12 +523,15 @@
         case 'ATTACH_MEDIA_FILE':
           sendResponse(attachMediaFile(message.payload || {}));
           break;
+        case 'RUN_BROWSER_AUTOMATE':
+          sendResponse(await runBrowserAutomation(message.payload || {}));
+          break;
         default:
           sendResponse({ ok: false, error: 'Unsupported content script action.' });
       }
-    } catch (err) {
+    })().catch((err) => {
       sendResponse({ ok: false, error: err?.message || String(err) });
-    }
-    return false;
+    });
+    return true;
   });
 })();

@@ -1,7 +1,15 @@
 import { DEFAULT_SETTINGS, fetchCloudHealth, runAITask } from '../lib/ai-client.js';
+import { getMediaBlob, deleteMediaBlob } from '../lib/media-db.js';
 
 const STORAGE_KEY = 'nexus_settings';
 const LEGACY_STORAGE_KEY = 'cosmic_settings';
+const JOBS_KEY = 'nexus_local_jobs';
+
+const PLATFORM_URLS = {
+  youtube: 'https://studio.youtube.com/',
+  instagram: 'https://www.instagram.com/',
+  linkedin: 'https://www.linkedin.com/feed/'
+};
 
 chrome.runtime.onInstalled.addListener(async () => {
   try {
@@ -12,11 +20,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 
   const existing = await chrome.storage.local.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
   const current = existing[STORAGE_KEY] || existing[LEGACY_STORAGE_KEY] || {};
-  const merged = {
-    ...DEFAULT_SETTINGS,
-    ...current
-  };
-  await chrome.storage.local.set({ [STORAGE_KEY]: merged });
+  await chrome.storage.local.set({ [STORAGE_KEY]: { ...DEFAULT_SETTINGS, ...current } });
 });
 
 chrome.runtime.onStartup.addListener(async () => {
@@ -26,6 +30,29 @@ chrome.runtime.onStartup.addListener(async () => {
     // Ignore
   }
 });
+
+async function getStoredSettings() {
+  const res = await chrome.storage.local.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
+  return { ...DEFAULT_SETTINGS, ...(res[STORAGE_KEY] || res[LEGACY_STORAGE_KEY] || {}) };
+}
+
+async function getJobs() {
+  const res = await chrome.storage.local.get(JOBS_KEY);
+  return Array.isArray(res[JOBS_KEY]) ? res[JOBS_KEY] : [];
+}
+
+async function saveJobs(jobs) {
+  await chrome.storage.local.set({ [JOBS_KEY]: jobs.slice(0, 50) });
+}
+
+async function updateJob(id, patch) {
+  const jobs = await getJobs();
+  const idx = jobs.findIndex((j) => j.id === id);
+  if (idx === -1) return null;
+  jobs[idx] = { ...jobs[idx], ...patch, updatedAt: new Date().toISOString() };
+  await saveJobs(jobs);
+  return jobs[idx];
+}
 
 async function getActiveTab() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -61,39 +88,181 @@ async function scanGeneralWebTab(tabId) {
   return results?.[0]?.result || null;
 }
 
-async function sendToActiveTab(message) {
-  const tab = await getActiveTab();
-  if (!tab?.id) {
-    throw new Error('No active browser tab found.');
-  }
-
+async function sendToTab(tabId, tabUrl, message) {
   try {
-    return await chrome.tabs.sendMessage(tab.id, message);
+    return await chrome.tabs.sendMessage(tabId, message);
   } catch {
-    if (tab.url && /^https?:\/\//i.test(tab.url)) {
+    if (tabUrl && /^https?:\/\//i.test(tabUrl)) {
       try {
         await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
+          target: { tabId },
           files: ['content/social-bridge.js']
         });
-        return await chrome.tabs.sendMessage(tab.id, message);
+        return await chrome.tabs.sendMessage(tabId, message);
       } catch {
         if (message.type === 'SCAN_PAGE') {
-          const webData = await scanGeneralWebTab(tab.id);
+          const webData = await scanGeneralWebTab(tabId);
           if (webData) return { ok: true, data: webData };
         }
       }
     }
-    throw new Error(
-      'Could not connect to the active tab. Open YouTube, Instagram, LinkedIn, or refresh the page and try again.'
-    );
+    throw new Error('Could not connect to tab. Refresh the page and try again.');
   }
 }
 
-async function getStoredSettings() {
-  const res = await chrome.storage.local.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
-  return { ...DEFAULT_SETTINGS, ...(res[STORAGE_KEY] || res[LEGACY_STORAGE_KEY] || {}) };
+async function sendToActiveTab(message) {
+  const tab = await getActiveTab();
+  if (!tab?.id) throw new Error('No active browser tab found.');
+  return sendToTab(tab.id, tab.url, message);
 }
+
+function waitForTabReady(tabId, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(listener);
+      setTimeout(resolve, 900);
+    };
+    const listener = (updatedId, info) => {
+      if (updatedId === tabId && info.status === 'complete') finish();
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    setTimeout(finish, timeoutMs);
+  });
+}
+
+async function getOrOpenPlatformTab(platform) {
+  const matchPatterns = {
+    youtube: ['https://studio.youtube.com/*', 'https://www.youtube.com/*'],
+    instagram: ['https://www.instagram.com/*'],
+    linkedin: ['https://www.linkedin.com/*']
+  };
+  const existing = await chrome.tabs.query({ url: matchPatterns[platform] || [] });
+  if (existing.length > 0 && existing[0].id) {
+    const tab = existing[0];
+    await chrome.tabs.update(tab.id, { active: true });
+    return tab;
+  }
+  const created = await chrome.tabs.create({ url: PLATFORM_URLS[platform] || 'https://www.youtube.com/', active: true });
+  await waitForTabReady(created.id);
+  return created;
+}
+
+async function blobToBase64(blob) {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function executeLocalAutomationJob(jobId) {
+  const jobs = await getJobs();
+  const job = jobs.find((j) => j.id === jobId);
+  if (!job) return null;
+
+  await updateJob(jobId, { status: 'running' });
+
+  try {
+    const settings = await getStoredSettings();
+    let content = job.content || {};
+    if (!content.caption || !content.title) {
+      const generated = await runAITask(
+        'upload_pack',
+        {
+          platform: job.platforms?.[0] || 'youtube',
+          topic: job.topic,
+          language: job.language,
+          tone: job.tone,
+          mediaName: job.mediaName || '',
+          mediaType: job.mediaType || ''
+        },
+        settings
+      );
+      content = {
+        title: content.title || generated.title || '',
+        caption: content.caption || generated.caption || '',
+        hashtags: content.hashtags || generated.hashtags || '',
+        tags: content.tags || generated.tags || ''
+      };
+      await updateJob(jobId, { content });
+    }
+
+    let mediaPayload = null;
+    if (job.hasMediaBlob) {
+      const stored = await getMediaBlob(jobId);
+      if (stored?.blob && stored.size <= 15 * 1024 * 1024) {
+        mediaPayload = {
+          name: stored.name,
+          mimeType: stored.mimeType,
+          base64: await blobToBase64(stored.blob)
+        };
+      }
+    }
+
+    const results = {};
+    let anyAutoPosted = false;
+    let anyFilled = false;
+
+    for (const platform of job.platforms || []) {
+      try {
+        const tab = await getOrOpenPlatformTab(platform);
+        const res = await sendToTab(tab.id, tab.url, {
+          type: 'RUN_BROWSER_AUTOMATE',
+          payload: {
+            content,
+            media: mediaPayload,
+            autoSubmit: Boolean(job.autoSubmit)
+          }
+        });
+        results[platform] = res;
+        if (res?.status === 'auto_posted') anyAutoPosted = true;
+        if (res?.ok) anyFilled = true;
+      } catch (err) {
+        results[platform] = { ok: false, error: err?.message || String(err) };
+      }
+    }
+
+    if (job.hasMediaBlob) {
+      await deleteMediaBlob(jobId).catch(() => {});
+    }
+
+    const finalStatus = anyAutoPosted ? 'auto_posted' : anyFilled ? 'autofilled' : 'failed';
+    return await updateJob(jobId, { status: finalStatus, results });
+  } catch (err) {
+    return await updateJob(jobId, { status: 'failed', error: err?.message || String(err) });
+  }
+}
+
+async function getBrowserSessionSummary() {
+  const platforms = {
+    youtube: 'https://studio.youtube.com/*',
+    instagram: 'https://www.instagram.com/*',
+    linkedin: 'https://www.linkedin.com/*'
+  };
+  const out = {};
+  for (const [plat, pattern] of Object.entries(platforms)) {
+    const tabs = await chrome.tabs.query({ url: pattern });
+    out[plat] = {
+      tabOpen: tabs.length > 0,
+      title: tabs[0]?.title || '',
+      url: PLATFORM_URLS[plat]
+    };
+  }
+  return out;
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm?.name?.startsWith('nexus-job:')) {
+    const jobId = alarm.name.slice('nexus-job:'.length);
+    executeLocalAutomationJob(jobId);
+  }
+});
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
@@ -122,6 +291,50 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const settings = await getStoredSettings();
         const data = await runAITask(message.task, message.payload || {}, settings);
         sendResponse({ ok: true, data });
+        break;
+      }
+
+      case 'GET_BROWSER_SESSIONS': {
+        const sessions = await getBrowserSessionSummary();
+        sendResponse({ ok: true, sessions });
+        break;
+      }
+
+      case 'OPEN_PLATFORM_TAB': {
+        const tab = await getOrOpenPlatformTab(message.platform);
+        sendResponse({ ok: true, tabId: tab.id });
+        break;
+      }
+
+      case 'CREATE_LOCAL_JOB': {
+        const job = message.job;
+        const jobs = await getJobs();
+        jobs.unshift(job);
+        await saveJobs(jobs);
+
+        if (job.scheduledAt && new Date(job.scheduledAt).getTime() > Date.now() + 5000) {
+          chrome.alarms.create(`nexus-job:${job.id}`, { when: new Date(job.scheduledAt).getTime() });
+          sendResponse({ ok: true, job });
+        } else {
+          const completed = await executeLocalAutomationJob(job.id);
+          sendResponse({ ok: true, job: completed || job });
+        }
+        break;
+      }
+
+      case 'GET_LOCAL_JOBS': {
+        const jobs = await getJobs();
+        sendResponse({ ok: true, jobs });
+        break;
+      }
+
+      case 'DELETE_LOCAL_JOB': {
+        const id = message.id;
+        chrome.alarms.clear(`nexus-job:${id}`).catch?.(() => {});
+        await deleteMediaBlob(id).catch(() => {});
+        const jobs = (await getJobs()).filter((j) => j.id !== id);
+        await saveJobs(jobs);
+        sendResponse({ ok: true });
         break;
       }
 

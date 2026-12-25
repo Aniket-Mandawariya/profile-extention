@@ -1,3 +1,5 @@
+import { saveMediaBlob } from '../lib/media-db.js';
+
 const state = {
   pageData: null,
   settings: null,
@@ -73,50 +75,35 @@ function setOpMode(mode) {
   $('automateActionRow').classList.toggle('hidden', !isAuto);
 }
 
-function getBackendBase() {
-  return (state.settings?.backendUrl || 'http://localhost:8787').trim().replace(/\/+$/, '');
-}
-
-async function cloudFetch(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  if (state.settings?.accessToken?.trim()) {
-    headers.set('x-nexus-token', state.settings.accessToken.trim());
-  }
-  const res = await fetch(`${getBackendBase()}${path}`, { ...options, headers });
-  const data = await res.json();
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error || `Cloud API error (${res.status})`);
-  }
-  return data;
-}
-
-async function refreshCloudStatus() {
+async function refreshStatusBadge() {
   const badge = $('modeBadge');
   const hasUserKey = Boolean(state.settings?.aiApiKey?.trim());
-  const userProv = (state.settings?.aiProvider || 'gemini').toUpperCase();
+  const provider = state.settings?.aiProvider || 'gemini';
+  const isServerMode = provider === 'server';
+
+  $('optionalServerCard').classList.toggle('hidden', !isServerMode);
 
   const isTypingQuick = document.activeElement === $('quickGeminiKeyInput');
   if (!isTypingQuick) {
-    $('quickApiBar').classList.toggle('hidden', hasUserKey || state.settings?.aiProvider === 'server');
+    $('quickApiBar').classList.toggle('hidden', hasUserKey || isServerMode);
   }
 
-  if (hasUserKey && state.settings?.aiProvider !== 'server') {
-    badge.textContent = `Your ${userProv} Key ✓`;
-    return null;
+  if (hasUserKey && !isServerMode) {
+    badge.textContent = `Your ${provider.toUpperCase()} Key ✓`;
+    return;
   }
 
-  try {
-    const { health } = await sendBg({ type: 'CHECK_CLOUD' });
-    if (health.aiConfigured) {
-      badge.textContent = `Cloud • ${(health.defaultProvider || 'AI').toUpperCase()}`;
-    } else {
-      badge.textContent = 'Demo Mode (add Gemini key)';
+  if (isServerMode) {
+    try {
+      const { health } = await sendBg({ type: 'CHECK_CLOUD' });
+      badge.textContent = health.aiConfigured ? 'Custom API Server ✓' : 'Server Connected (No Key)';
+    } catch {
+      badge.textContent = 'Custom Server Offline';
     }
-    return health;
-  } catch {
-    badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add Gemini key)' : 'No API Key';
-    return null;
+    return;
   }
+
+  badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add Gemini key)' : 'No API Key';
 }
 
 function renderScannedPage(data) {
@@ -223,7 +210,7 @@ async function attachSelectedFileToPage() {
   const MAX_BRIDGE_BYTES = 15 * 1024 * 1024;
   if (file.size > MAX_BRIDGE_BYTES) {
     showBanner(
-      `File is ${formatBytes(file.size)}. Drop big videos directly into the site's upload box (or use Complete Automate mode).`,
+      `File is ${formatBytes(file.size)}. Drop large videos directly into the site's upload box, then click Autofill on Page.`,
       'error'
     );
     return;
@@ -283,7 +270,7 @@ async function generateUploadPack() {
     ].filter(Boolean).join('\n');
 
     $('uploadResult').classList.remove('hidden');
-    showBanner(data.isDemo ? 'Generated in Demo Mode (enter your API key in API ⚙).' : `Generated with ${(data.provider || 'AI').toUpperCase()}!`);
+    showBanner(data.isDemo ? 'Generated in Demo Mode (enter your Gemini API key above).' : `Generated with ${(data.provider || 'AI').toUpperCase()}!`);
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {
@@ -294,61 +281,84 @@ async function generateUploadPack() {
 async function runCompleteAutomate() {
   const platforms = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   if (!platforms.length) {
-    showBanner('Select at least one platform to auto-publish.', 'error');
+    showBanner('Select at least one target tab in your browser.', 'error');
     return;
   }
 
   const btn = $('runAutomateBtn');
-  setLoading(btn, true, 'Automating...');
+  setLoading(btn, true, 'Running in Chrome...');
   try {
-    // Generate AI metadata locally in the extension using the user's own UI API key
-    // so the user's API key never needs to be sent to or stored on the backend server.
-    const aiRes = await sendBg({
-      type: 'RUN_AI',
-      task: 'upload_pack',
-      payload: {
-        platform: platforms[0] || 'youtube',
+    const jobId = crypto.randomUUID();
+    const file = state.selectedFile;
+    let hasMediaBlob = false;
+
+    if (file && file.size <= 15 * 1024 * 1024) {
+      await saveMediaBlob(jobId, file);
+      hasMediaBlob = true;
+    }
+
+    const scheduledVal = $('autoScheduleAt').value;
+    const scheduledAt = scheduledVal ? new Date(scheduledVal).toISOString() : null;
+    const isScheduled = Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now() + 5000);
+
+    // Pre-generate metadata right away if immediate, or on alarm trigger if scheduled
+    let content = { title: '', caption: '', hashtags: '', tags: '' };
+    if (!isScheduled) {
+      const aiRes = await sendBg({
+        type: 'RUN_AI',
+        task: 'upload_pack',
+        payload: {
+          platform: platforms[0] || 'youtube',
+          language: $('uploadLanguage').value,
+          tone: $('uploadTone').value,
+          topic: $('uploadTopic').value,
+          mediaName: file?.name || '',
+          mediaType: file?.type || '',
+          mediaSize: file ? formatBytes(file.size) : '',
+          pageSummary: state.pageData
+            ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
+            : {}
+        }
+      });
+      const d = aiRes.data || {};
+      content = {
+        title: d.title || '',
+        caption: d.caption || '',
+        hashtags: d.hashtags || '',
+        tags: d.tags || ''
+      };
+      $('outTitle').value = content.title;
+      $('outCaption').value = content.caption;
+      $('outHashtags').value = content.hashtags;
+      $('outTags').value = content.tags;
+      $('uploadResult').classList.remove('hidden');
+    }
+
+    const res = await sendBg({
+      type: 'CREATE_LOCAL_JOB',
+      job: {
+        id: jobId,
+        createdAt: new Date().toISOString(),
+        status: isScheduled ? 'scheduled' : 'running',
+        scheduledAt,
+        platforms,
+        topic: $('uploadTopic').value,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
-        topic: $('uploadTopic').value,
-        mediaName: state.selectedFile?.name || '',
-        mediaType: state.selectedFile?.type || '',
-        mediaSize: state.selectedFile ? formatBytes(state.selectedFile.size) : '',
-        pageSummary: state.pageData
-          ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
-          : {}
+        mediaName: file?.name || '',
+        mediaType: file?.type || '',
+        hasMediaBlob,
+        autoSubmit: $('autoSubmitToggle').checked,
+        content
       }
     });
 
-    const generated = aiRes.data || {};
-    const form = new FormData();
-    if (state.selectedFile) form.append('media', state.selectedFile);
-    form.append('platforms', JSON.stringify(platforms));
-    form.append('topic', $('uploadTopic').value);
-    form.append('language', $('uploadLanguage').value);
-    form.append('tone', $('uploadTone').value);
-    form.append('title', generated.title || '');
-    form.append('caption', generated.caption || '');
-    form.append('hashtags', generated.hashtags || '');
-    form.append('tags', generated.tags || '');
-    form.append('autoGenerate', 'false');
-    if ($('autoScheduleAt').value) {
-      form.append('scheduledAt', new Date($('autoScheduleAt').value).toISOString());
-    }
-
-    const res = await cloudFetch('/api/automate/publish', {
-      method: 'POST',
-      body: form
-    });
     const job = res.job;
-    if (job.content) {
-      $('outTitle').value = job.content.title || '';
-      $('outCaption').value = job.content.caption || '';
-      $('outHashtags').value = job.content.hashtags || '';
-      $('outTags').value = job.content.tags || '';
-      $('uploadResult').classList.remove('hidden');
-    }
-    showBanner(`Automation ${job.status}: ${(job.platforms || []).join(', ')}`);
+    showBanner(
+      isScheduled
+        ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
+        : `Browser automation: ${job.status} (${platforms.join(', ')})`
+    );
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {
@@ -511,57 +521,46 @@ async function generateReplies() {
 }
 
 async function refreshQueueTab() {
-  const accountsList = $('cloudAccountsList');
-  const jobsList = $('cloudJobsList');
+  const sessionsList = $('browserSessionsList');
+  const jobsList = $('localJobsList');
 
   try {
-    const platRes = await cloudFetch('/api/platforms');
-    accountsList.innerHTML = '';
-    for (const plat of ['youtube', 'instagram', 'linkedin']) {
-      const conn = platRes.connections?.[plat] || {};
-      const configured = platRes.oauthConfigured?.[plat];
+    const sessRes = await sendBg({ type: 'GET_BROWSER_SESSIONS' });
+    sessionsList.innerHTML = '';
+    for (const [plat, label] of [
+      ['youtube', 'YouTube Studio'],
+      ['instagram', 'Instagram'],
+      ['linkedin', 'LinkedIn']
+    ]) {
+      const info = sessRes.sessions?.[plat] || {};
       const row = document.createElement('div');
       row.className = 'option-card';
       row.innerHTML = `
         <div class="option-top">
           <div>
-            <span class="option-label" style="text-transform:capitalize">${plat}</span>
-            <div class="muted" style="font-size:11px">${conn.connected ? `Connected: ${conn.accountName}` : configured ? 'Ready to connect' : 'Add OAuth keys in backend/.env (Dry-run active)'}</div>
+            <span class="option-label">${label}</span>
+            <div class="muted" style="font-size:11px">${info.tabOpen ? 'Tab open in Chrome ✓ (uses your login)' : 'Click Open to sign in / focus tab'}</div>
           </div>
-          <button class="btn btn-xs ${conn.connected ? 'btn-ghost' : 'btn-secondary'}"></button>
+          <button class="btn btn-xs ${info.tabOpen ? 'btn-ghost' : 'btn-secondary'}"></button>
         </div>
       `;
       const btn = row.querySelector('button');
-      btn.className = `btn btn-xs ${conn.connected ? 'btn-ghost' : configured ? 'btn-secondary' : 'btn-ghost'}`;
-      btn.textContent = conn.connected ? 'Disconnect' : configured ? 'Connect' : 'Setup OAuth';
+      btn.textContent = info.tabOpen ? 'Focus Tab' : 'Open';
       btn.addEventListener('click', async () => {
-        if (conn.connected) {
-          await cloudFetch(`/api/oauth/${plat}/disconnect`, { method: 'POST' });
-          refreshQueueTab();
-        } else if (!configured) {
-          const needed = {
-            youtube: 'YOUTUBE_CLIENT_ID & YOUTUBE_CLIENT_SECRET',
-            instagram: 'META_APP_ID & META_APP_SECRET',
-            linkedin: 'LINKEDIN_CLIENT_ID & LINKEDIN_CLIENT_SECRET'
-          }[plat];
-          showBanner(`Add ${needed} in Render Environment to connect ${plat}.`, 'error');
-        } else {
-          const tok = state.settings?.accessToken?.trim()
-            ? `?token=${encodeURIComponent(state.settings.accessToken.trim())}`
-            : '';
-          chrome.tabs.create({ url: `${getBackendBase()}/api/oauth/${plat}/start${tok}` });
-        }
+        await sendBg({ type: 'OPEN_PLATFORM_TAB', platform: plat });
+        refreshQueueTab();
       });
-      accountsList.appendChild(row);
+      sessionsList.appendChild(row);
     }
 
-    const jobsRes = await cloudFetch('/api/jobs');
+    const jobsRes = await sendBg({ type: 'GET_LOCAL_JOBS' });
+    const jobs = jobsRes.jobs || [];
     jobsList.innerHTML = '';
-    if (!jobsRes.jobs?.length) {
-      jobsList.innerHTML = '<div class="muted">No automation jobs yet.</div>';
+    if (!jobs.length) {
+      jobsList.innerHTML = '<div class="muted">No local automation jobs yet.</div>';
       return;
     }
-    jobsRes.jobs.slice(0, 12).forEach((job) => {
+    jobs.slice(0, 15).forEach((job) => {
       const card = document.createElement('div');
       card.className = 'option-card';
       card.innerHTML = `
@@ -576,14 +575,13 @@ async function refreshQueueTab() {
       `;
       card.querySelector('.option-text').textContent = job.content?.title || job.topic || job.mediaName || 'Job';
       card.querySelector('button').addEventListener('click', async () => {
-        await cloudFetch(`/api/jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' });
+        await sendBg({ type: 'DELETE_LOCAL_JOB', id: job.id });
         refreshQueueTab();
       });
       jobsList.appendChild(card);
     });
-  } catch {
-    accountsList.innerHTML = `<div class="muted">Start or connect Nexus Cloud Backend (${getBackendBase()}) to manage OAuth accounts &amp; automation queue.</div>`;
-    jobsList.innerHTML = '';
+  } catch (err) {
+    sessionsList.innerHTML = `<div class="muted">${err.message}</div>`;
   }
 }
 
@@ -600,11 +598,11 @@ async function loadSettings() {
   $('setOfflineDemo').checked = s.offlineDemoFallback !== false;
   $('setNiche').value = s.creatorNiche || '';
   $('setBrandVoice').value = s.brandVoice || '';
-  await refreshCloudStatus();
+  await refreshStatusBadge();
 }
 
 let autoSaveTimer = null;
-function autoSaveSettings(checkCloudAfter = false) {
+function autoSaveSettings(checkAfter = false) {
   $('settingsSaveBadge').textContent = 'Saving...';
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(async () => {
@@ -621,7 +619,7 @@ function autoSaveSettings(checkCloudAfter = false) {
     const res = await sendBg({ type: 'SAVE_SETTINGS', settings: next });
     state.settings = res.settings;
     $('settingsSaveBadge').textContent = 'Auto-saved ✓';
-    if (checkCloudAfter) await refreshCloudStatus();
+    if (checkAfter) await refreshStatusBadge();
   }, 250);
 }
 
@@ -633,9 +631,9 @@ async function connectCustomBackendUrl() {
       await chrome.permissions.request({ origins: [`${parsed.origin}/*`] });
     }
     autoSaveSettings(true);
-    showBanner(`Connected to ${parsed.origin}`);
+    showBanner(`Allowed ${parsed.origin}`);
   } catch {
-    showBanner('Enter a valid Cloud Backend URL (e.g., https://nexus-cloud-backend.onrender.com)', 'error');
+    showBanner('Enter a valid URL (e.g., https://your-service.onrender.com)', 'error');
   }
 }
 
@@ -653,7 +651,6 @@ function wireEvents() {
   });
   $('closeSettingsBtn').addEventListener('click', () => switchTab(state.lastActiveTab));
 
-  // Auto-save every field in the API & Settings panel
   ['setAiProvider', 'setOfflineDemo'].forEach((id) => {
     $(id).addEventListener('change', () => autoSaveSettings(true));
   });
@@ -673,13 +670,11 @@ function wireEvents() {
   $('quickGeminiKeyInput').addEventListener('input', (e) => {
     const val = e.target.value;
     $('setAiApiKey').value = val;
-    if (val.trim()) {
-      $('setAiProvider').value = 'gemini';
-    }
+    if (val.trim()) $('setAiProvider').value = 'gemini';
     $('quickSaveBadge').textContent = 'Auto-saved ✓';
     autoSaveSettings(true);
   });
-  $('quickGeminiKeyInput').addEventListener('blur', () => refreshCloudStatus());
+  $('quickGeminiKeyInput').addEventListener('blur', () => refreshStatusBadge());
   $('setAiApiKey').addEventListener('input', (e) => {
     $('quickGeminiKeyInput').value = e.target.value;
   });
@@ -688,9 +683,6 @@ function wireEvents() {
   $('scanBtn').addEventListener('click', () => scanActivePage(false));
   $('rescanBtn2').addEventListener('click', () => scanActivePage(false));
   $('refreshQueueBtn').addEventListener('click', refreshQueueTab);
-  $('openWebAppBtn').addEventListener('click', () => {
-    chrome.tabs.create({ url: getBackendBase() });
-  });
 
   $('mediaFileInput').addEventListener('change', (e) => handleMediaSelect(e.target.files?.[0]));
   $('mediaDropzone').addEventListener('dragover', (e) => e.preventDefault());
