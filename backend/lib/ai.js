@@ -158,7 +158,8 @@ function buildDemoFallback(task, payload = {}) {
 }
 
 async function callGemini(apiKey, model, systemPrompt, userPrompt) {
-  const safeModel = model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const candidate = model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const safeModel = candidate === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : candidate;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     method: 'POST',
