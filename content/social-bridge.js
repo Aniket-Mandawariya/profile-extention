@@ -339,9 +339,12 @@
       return null;
     }
     if (platform === 'linkedin') {
-      for (const dlg of queryAllDeep('div[role="dialog"], .media-editor__file-input')) {
-        const matches = queryAllDeep('input[type="file"]', dlg);
-        if (matches.length > 0) return matches[matches.length - 1];
+      for (const dlg of queryAllDeep('div[role="dialog"], .media-editor__file-input, #interop-outlet')) {
+        const roots = [dlg, dlg.shadowRoot].filter(Boolean);
+        for (const r of roots) {
+          const matches = queryAllDeep('input[type="file"]', r);
+          if (matches.length > 0) return matches[matches.length - 1];
+        }
       }
       return null;
     }
@@ -489,8 +492,69 @@
     }
   }
 
+  async function attachLinkedInMedia(media) {
+    await ensureLinkedInPostDialogOpen();
+
+    // 1. If a file input is already in the LinkedIn dialog/outlet, attach directly
+    let fileInput = findFileInput('linkedin');
+    const file = buildFileFromPayload(media);
+
+    if (!fileInput) {
+      // 2. Try dropping onto the open LinkedIn editor/dialog first (avoids OS file picker)
+      const dropTarget = firstVisible([
+        'div[role="dialog"] div.ql-editor',
+        'div[role="dialog"] div[role="textbox"]',
+        'div[role="dialog"] div[contenteditable="true"]',
+        'div[role="dialog"]'
+      ]);
+      if (dropTarget && tryDropFile(dropTarget, file)) {
+        await sleep(1100);
+        const preview = firstVisible([
+          'div[role="dialog"] img[src^="blob:"]',
+          'div[role="dialog"] img[src^="data:"]',
+          'div[role="dialog"] video',
+          'div[role="dialog"] .share-creation-state__preview'
+        ]);
+        if (preview) {
+          showToast(`Attached ${file.name}`);
+          return { ok: true, fileName: file.name, method: 'drop' };
+        }
+      }
+
+      // 3. Otherwise click Add media -> wait for file input (or Upload from computer)
+      const mediaBtn = await waitForSelector([
+        'div[role="dialog"] button[aria-label*="Add media" i]',
+        'div[role="dialog"] button[aria-label*="Add a photo" i]',
+        'div[role="dialog"] button[aria-label*="Add a video" i]',
+        'div[role="dialog"] button[aria-label*="media" i]'
+      ], 3000);
+      if (mediaBtn) {
+        mediaBtn.click();
+        fileInput = await waitForFileInput(4000, 'linkedin');
+      }
+    }
+
+    if (fileInput) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      fileInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      showToast(`Attached ${file.name}`);
+      return { ok: true, fileName: file.name };
+    }
+
+    return {
+      ok: false,
+      error: 'LinkedIn blocked programmatic file attach (use Add media in the open dialog).'
+    };
+  }
+
   async function attachMediaFile({ name, mimeType, base64 }) {
     const platform = detectPlatform();
+    if (platform === 'linkedin') {
+      return attachLinkedInMedia({ name, mimeType, base64 });
+    }
     if (!findFileInput(platform)) {
       await ensureUploadDialogOpen(platform);
     }
@@ -555,11 +619,17 @@
       notes.push(...fillRes.filled);
 
       if (autoSubmit) {
-        await sleep(600);
-        const postBtn = firstVisible([
+        await sleep(800);
+        let postBtn = firstVisible([
           'div[role="dialog"] button.share-actions__primary-action:not([disabled])',
           'div[role="dialog"] button[aria-label="Post"]:not([disabled])'
         ]);
+        if (!postBtn) {
+          const byTxt = await waitByText('div[role="dialog"] button', /^post$/i, 2500);
+          if (byTxt && !byTxt.disabled && byTxt.getAttribute('aria-disabled') !== 'true') {
+            postBtn = byTxt;
+          }
+        }
         if (postBtn) {
           postBtn.click();
           showToast('Auto-posted on LinkedIn!');

@@ -288,6 +288,7 @@ async function generateUploadPack() {
       payload: {
         platform,
         mediaJobId,
+        autoSubmit: $('autoSubmitToggle').checked,
         content
       }
     });
@@ -301,7 +302,9 @@ async function generateUploadPack() {
     showBanner(
       oversizedMedia
         ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
-        : `${platform}: ${notes} — review & click Publish (refreshed)`,
+        : runRes.status === 'auto_posted'
+          ? `${platform}: Auto-posted (${notes}) (refreshed)`
+          : `${platform}: ${notes} — review & click Publish (refreshed)`,
       'success',
       true
     );

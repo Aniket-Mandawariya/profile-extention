@@ -354,7 +354,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
 
       case 'RUN_MANUAL_IN_BROWSER': {
-        const { platform, content, mediaJobId } = message.payload || {};
+        const { platform, content, mediaJobId, autoSubmit } = message.payload || {};
         let mediaPayload = null;
         if (mediaJobId) {
           const stored = await getMediaBlob(mediaJobId);
@@ -371,7 +371,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           platform: platform || 'web',
           content: content || {},
           mediaPayload,
-          autoSubmit: false
+          autoSubmit: Boolean(autoSubmit)
         });
         sendResponse(result);
         break;
