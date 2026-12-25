@@ -1,0 +1,401 @@
+(() => {
+  if (window.__nexusBridgeLoaded) return;
+  window.__nexusBridgeLoaded = true;
+
+  function detectPlatform() {
+    const host = location.hostname.toLowerCase();
+    if (host.includes('studio.youtube.com')) return 'youtube_studio';
+    if (host.includes('youtube.com')) return 'youtube';
+    if (host.includes('instagram.com')) return 'instagram';
+    if (host.includes('linkedin.com')) return 'linkedin';
+    return 'web';
+  }
+
+  function isVisible(el) {
+    if (!el || !(el instanceof HTMLElement)) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function firstVisible(selectors, root = document) {
+    for (const sel of selectors) {
+      const nodes = root.querySelectorAll(sel);
+      for (const el of nodes) {
+        if (isVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
+  function showToast(message) {
+    const existing = document.getElementById('nexus-ext-toast');
+    if (existing) existing.remove();
+
+    const toast = document.createElement('div');
+    toast.id = 'nexus-ext-toast';
+    toast.textContent = `Nexus: ${message}`;
+    Object.assign(toast.style, {
+      position: 'fixed',
+      bottom: '20px',
+      right: '20px',
+      zIndex: '2147483647',
+      background: 'linear-gradient(135deg, #1e1b4b, #4338ca)',
+      color: '#f8fafc',
+      padding: '10px 16px',
+      borderRadius: '10px',
+      fontSize: '13px',
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontWeight: '600',
+      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.35)',
+      border: '1px solid rgba(165, 180, 252, 0.35)',
+      transition: 'opacity 0.25s ease'
+    });
+    document.body.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      setTimeout(() => toast.remove(), 260);
+    }, 2600);
+  }
+
+  function setEditableValue(el, value) {
+    if (!el) return false;
+    el.focus();
+
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      const proto = el.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (descriptor && descriptor.set) {
+        descriptor.set.call(el, value);
+      } else {
+        el.value = value;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+
+    if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+      try {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const inserted = document.execCommand('insertText', false, value);
+        if (!inserted) {
+          el.textContent = value;
+        }
+      } catch {
+        el.textContent = value;
+      }
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+
+    return false;
+  }
+
+  function collectTextList(selectors, limit = 5, maxLen = 220) {
+    const out = [];
+    const seen = new Set();
+    for (const sel of selectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text && text.length > 3 && !seen.has(text)) {
+          seen.add(text);
+          out.push(text.slice(0, maxLen));
+          if (out.length >= limit) return out;
+        }
+      }
+    }
+    return out;
+  }
+
+  function scanPage() {
+    const platform = detectPlatform();
+    const metaDesc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+
+    let profileName = '';
+    let handle = '';
+    let bio = '';
+    let visibleComments = [];
+
+    if (platform === 'youtube_studio') {
+      profileName =
+        document.querySelector('#entity-name, .entity-name, yt-formatted-string#channel-title')?.innerText?.trim() ||
+        document.title.replace(' - YouTube Studio', '').trim();
+      handle = 'YouTube Studio';
+      bio = document.querySelector('#description-textarea #textbox')?.innerText?.trim() || metaDesc;
+      visibleComments = collectTextList(['ytcp-comment #content-text', '#content-text']);
+    } else if (platform === 'youtube') {
+      profileName =
+        document.querySelector('ytd-channel-name #text, #channel-header #text, h1.ytd-watch-metadata')?.innerText?.trim() ||
+        document.title.replace(' - YouTube', '').trim();
+      handle = document.querySelector('#channel-handle, yt-formatted-string#channel-handle')?.innerText?.trim() || '';
+      bio =
+        document.querySelector('#description-container, #meta-contents #description, ytd-channel-about-metadata-renderer #description')?.innerText?.trim()?.slice(0, 500) ||
+        metaDesc;
+      visibleComments = collectTextList(['ytd-comment-thread-renderer #content-text']);
+    } else if (platform === 'instagram') {
+      const pathMatch = location.pathname.match(/^\/([^/]+)\/?/);
+      const maybeHandle = pathMatch && !['explore', 'reels', 'direct', 'stories', 'accounts'].includes(pathMatch[1])
+        ? `@${pathMatch[1]}`
+        : '';
+      profileName =
+        document.querySelector('header h2, header h1, header span[dir="auto"]')?.innerText?.trim() ||
+        document.title;
+      handle = maybeHandle || '@instagram';
+      bio =
+        document.querySelector('header section > div:last-child, header ul + div')?.innerText?.replace(/\s+/g, ' ').trim().slice(0, 500) ||
+        metaDesc;
+      visibleComments = collectTextList([
+        'ul li span[dir="auto"]',
+        'div[role="dialog"] span[dir="auto"]'
+      ]);
+    } else if (platform === 'linkedin') {
+      profileName =
+        document.querySelector('h1.text-heading-xlarge, .pv-text-details__left-panel h1, .feed-identity-module__actor-meta a')?.innerText?.trim() ||
+        document.title.replace(' | LinkedIn', '').trim();
+      handle = location.pathname.startsWith('/in/') ? location.pathname.replace(/\/$/, '') : 'LinkedIn';
+      const headline = document.querySelector('.text-body-medium.break-words, .pv-text-details__left-panel .text-body-medium')?.innerText?.trim() || '';
+      const about = document.querySelector('#about ~ div .inline-show-more-text, section[data-section="summary"]')?.innerText?.trim() || '';
+      bio = [headline, about].filter(Boolean).join(' — ').slice(0, 600) || metaDesc;
+      visibleComments = collectTextList([
+        '.comments-comment-item__main-content',
+        '.msg-s-event-listitem__body'
+      ]);
+    } else {
+      profileName = document.querySelector('h1')?.innerText?.trim() || document.title;
+      handle = location.hostname;
+      bio = metaDesc;
+    }
+
+    const hasFileInput = Boolean(document.querySelector('input[type="file"]'));
+    const hasEditable = Boolean(
+      firstVisible([
+        '#textbox[contenteditable="true"]',
+        'div[role="textbox"][contenteditable="true"]',
+        'textarea',
+        'input[type="text"]'
+      ])
+    );
+
+    return {
+      platform,
+      url: location.href,
+      title: document.title,
+      profileName: profileName.slice(0, 140),
+      handle: handle.slice(0, 100),
+      bio: bio.slice(0, 700),
+      visibleComments,
+      hasFileInput,
+      hasEditable,
+      textSample: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 700)
+    };
+  }
+
+  function autofillUpload({ title, caption, hashtags, tags }) {
+    const platform = detectPlatform();
+    const filled = [];
+    const fullCaption = [caption, hashtags].filter(Boolean).join('\n\n').trim();
+
+    if (platform === 'youtube_studio' || platform === 'youtube') {
+      const titleBox = firstVisible([
+        '#title-textarea #textbox',
+        'ytcp-social-suggestions-textbox#title-textarea #textbox',
+        '[aria-label*="Add a title" i]',
+        '[aria-label*="title" i][contenteditable="true"]'
+      ]);
+      if (titleBox && title) {
+        if (setEditableValue(titleBox, title)) filled.push('title');
+      }
+
+      const descBox = firstVisible([
+        '#description-textarea #textbox',
+        'ytcp-social-suggestions-textbox#description-textarea #textbox',
+        '[aria-label*="Tell viewers" i]',
+        '[aria-label*="description" i][contenteditable="true"]'
+      ]);
+      if (descBox && fullCaption) {
+        if (setEditableValue(descBox, fullCaption)) filled.push('description');
+      }
+
+      const tagsInput = firstVisible([
+        '#tags-container input',
+        'input[aria-label*="Tags" i]',
+        'input[placeholder*="tag" i]'
+      ]);
+      if (tagsInput && tags) {
+        if (setEditableValue(tagsInput, tags)) filled.push('tags');
+      }
+    } else if (platform === 'instagram') {
+      const captionBox = firstVisible([
+        'div[role="dialog"] div[aria-label*="Write a caption" i]',
+        'div[aria-label*="Write a caption" i]',
+        'div[role="dialog"] textarea',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+        'textarea[aria-label*="caption" i]'
+      ]);
+      const igText = [title, fullCaption].filter(Boolean).join('\n\n');
+      if (captionBox && igText) {
+        if (setEditableValue(captionBox, igText)) filled.push('caption');
+      }
+    } else if (platform === 'linkedin') {
+      const postBox = firstVisible([
+        'div.share-creation-state__text-editor div.ql-editor',
+        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+        'div.ql-editor[contenteditable="true"]'
+      ]);
+      const liText = [title, fullCaption].filter(Boolean).join('\n\n');
+      if (postBox && liText) {
+        if (setEditableValue(postBox, liText)) filled.push('post');
+      }
+    }
+
+    // Generic fallback to currently focused or first visible composer box
+    if (filled.length === 0) {
+      const active = document.activeElement;
+      const target =
+        (active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT') && active) ||
+        firstVisible([
+          'div[role="textbox"][contenteditable="true"]',
+          '[contenteditable="true"]',
+          'textarea'
+        ]);
+      const combined = [title, fullCaption].filter(Boolean).join('\n\n');
+      if (target && combined && setEditableValue(target, combined)) {
+        filled.push('active field');
+      }
+    }
+
+    if (filled.length > 0) {
+      showToast(`Filled ${filled.join(' & ')}`);
+      return { ok: true, filled };
+    }
+    return {
+      ok: false,
+      error: 'No open upload or post box found on this page. Open the Create / Upload dialog first, or copy from the panel.'
+    };
+  }
+
+  function fillReply(text) {
+    const active = document.activeElement;
+    const isActiveEditable =
+      active &&
+      isVisible(active) &&
+      (active.isContentEditable || active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && active.type === 'text'));
+
+    const replyBox =
+      (isActiveEditable && active) ||
+      firstVisible([
+        'ytd-commentbox #contenteditable-root',
+        '#contenteditable-root[contenteditable="true"]',
+        'ytcp-comment-composer #textarea',
+        'textarea[aria-label*="Add a comment" i]',
+        'div[aria-label*="Message" i][role="textbox"]',
+        'div.comments-comment-box__form div.ql-editor',
+        'div.msg-form__contenteditable[contenteditable="true"]',
+        'div[role="textbox"][contenteditable="true"]',
+        'textarea'
+      ]);
+
+    if (replyBox && setEditableValue(replyBox, text)) {
+      showToast('Reply inserted');
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: 'Click into a comment or DM reply box on the page first, then try Insert again.'
+    };
+  }
+
+  function fillBio(text) {
+    const active = document.activeElement;
+    const isActiveEditable =
+      active &&
+      isVisible(active) &&
+      (active.isContentEditable || active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && active.type === 'text'));
+
+    const bioBox =
+      (isActiveEditable && active) ||
+      firstVisible([
+        'textarea[id*="pepBio" i]',
+        'textarea[name="biography"]',
+        'textarea[aria-label*="Bio" i]',
+        'textarea[aria-label*="About" i]',
+        'input[aria-label*="Headline" i]',
+        '#description-textarea #textbox',
+        'div[role="dialog"] textarea',
+        'div[role="dialog"] input[type="text"]',
+        'textarea'
+      ]);
+
+    if (bioBox && setEditableValue(bioBox, text)) {
+      showToast('Profile text inserted');
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: 'Open your Edit Profile / Channel Customization box (or click inside the bio/headline field) first.'
+    };
+  }
+
+  function attachMediaFile({ name, mimeType, base64 }) {
+    const fileInput = document.querySelector('input[type="file"]');
+    if (!fileInput) {
+      return {
+        ok: false,
+        error: 'No file upload input is open on this page yet. Click Create / Upload on the site first.'
+      };
+    }
+
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    const file = new File([bytes], name || 'nexus-upload', { type: mimeType || 'application/octet-stream' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    showToast(`Attached ${file.name}`);
+    return { ok: true, fileName: file.name };
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    try {
+      switch (message?.type) {
+        case 'SCAN_PAGE':
+          sendResponse({ ok: true, data: scanPage() });
+          break;
+        case 'AUTOFILL_UPLOAD':
+          sendResponse(autofillUpload(message.payload || {}));
+          break;
+        case 'FILL_REPLY':
+          sendResponse(fillReply(message.text || ''));
+          break;
+        case 'FILL_BIO':
+          sendResponse(fillBio(message.text || ''));
+          break;
+        case 'ATTACH_MEDIA_FILE':
+          sendResponse(attachMediaFile(message.payload || {}));
+          break;
+        default:
+          sendResponse({ ok: false, error: 'Unsupported content script action.' });
+      }
+    } catch (err) {
+      sendResponse({ ok: false, error: err?.message || String(err) });
+    }
+    return false;
+  });
+})();

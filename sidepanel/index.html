@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexus AI Copilot</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../icons/icon48.png" alt="Nexus" class="brand-logo" />
+        <div>
+          <div class="brand-title">Nexus</div>
+          <div class="brand-sub" id="modeBadge">Checking AI &amp; Cloud...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="scanBtn" class="btn btn-ghost btn-sm" title="Scan active browser page">
+          Scan Page
+        </button>
+        <button id="settingsToggleBtn" class="btn btn-secondary btn-sm" title="API Keys &amp; Cloud Settings">
+          API ⚙
+        </button>
+      </div>
+    </header>
+
+    <div class="context-bar" id="contextBar">
+      <span class="platform-pill" id="platformPill">Detecting...</span>
+      <span class="context-name" id="contextName">Click "Scan Page" on YouTube, Instagram, or LinkedIn</span>
+    </div>
+
+    <div id="statusBanner" class="status-banner hidden"></div>
+
+    <nav class="tabs" id="mainTabs">
+      <button class="tab active" data-tab="upload">Upload &amp; Post</button>
+      <button class="tab" data-tab="profile">Profile</button>
+      <button class="tab" data-tab="replies">Replies</button>
+      <button class="tab" data-tab="queue">Queue</button>
+    </nav>
+
+    <!-- UPLOAD & POST TAB (MANUAL + AUTOMATE BOTH) -->
+    <section class="panel active" id="tab-upload">
+      <div class="card">
+        <div class="card-header">
+          <h3>Mode</h3>
+          <div class="mode-switch">
+            <button type="button" class="mode-btn active" data-op-mode="manual">Manual Copilot</button>
+            <button type="button" class="mode-btn" data-op-mode="automate">Complete Automate</button>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field" id="manualPlatformWrap">
+            <label for="uploadPlatform">Platform</label>
+            <select id="uploadPlatform">
+              <option value="youtube_studio">YouTube / Studio</option>
+              <option value="instagram">Instagram</option>
+              <option value="linkedin">LinkedIn</option>
+              <option value="web">General Web</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="uploadLanguage">Language</label>
+            <select id="uploadLanguage">
+              <option value="English">English</option>
+              <option value="Hinglish">Hinglish</option>
+              <option value="Hindi">Hindi</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field hidden" id="autoPlatformsWrap">
+          <label>Auto-Publish Targets (via Cloud API + OAuth)</label>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="autoPlat" value="youtube" checked /> YouTube</label>
+            <label class="check"><input type="checkbox" name="autoPlat" value="instagram" /> Instagram</label>
+            <label class="check"><input type="checkbox" name="autoPlat" value="linkedin" /> LinkedIn</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Video or Image</label>
+          <label class="dropzone" for="mediaFileInput" id="mediaDropzone">
+            <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
+            <span id="mediaPlaceholder">Choose video or image to preview, attach, or auto-upload</span>
+          </label>
+          <div id="mediaPreviewBox" class="media-preview hidden">
+            <div id="mediaPreviewContainer"></div>
+            <div class="media-meta">
+              <span id="mediaMetaText"></span>
+              <div class="media-actions">
+                <button id="attachToPageBtn" class="btn btn-xs btn-secondary">Attach to Page</button>
+                <button id="clearMediaBtn" class="btn btn-xs btn-ghost">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="uploadTopic">What is your video or post about?</label>
+          <textarea id="uploadTopic" rows="3" placeholder="e.g., 5 AI workflow hacks for creators, or launching our new site..."></textarea>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="uploadTone">Tone</label>
+            <select id="uploadTone">
+              <option value="Engaging">Engaging</option>
+              <option value="Viral Hook">Viral / Hooky</option>
+              <option value="Professional">Professional</option>
+              <option value="Storytelling">Storytelling</option>
+              <option value="Concise">Short &amp; Punchy</option>
+            </select>
+          </div>
+          <div class="field" id="scheduleFieldWrap" style="display:none">
+            <label for="autoScheduleAt">Schedule (optional)</label>
+            <input type="datetime-local" id="autoScheduleAt" />
+          </div>
+        </div>
+
+        <div id="manualActionRow">
+          <button id="generateUploadBtn" class="btn btn-primary full-width">
+            Generate Upload Pack
+          </button>
+        </div>
+
+        <div id="automateActionRow" class="hidden stack">
+          <button id="runAutomateBtn" class="btn btn-primary full-width">
+            Auto-Generate &amp; Publish via Cloud
+          </button>
+          <div class="muted" style="font-size:11px">
+            Nexus generates title, caption &amp; tags and publishes/schedules via your connected OAuth accounts.
+          </div>
+        </div>
+      </div>
+
+      <div id="uploadResult" class="card hidden">
+        <div class="card-header">
+          <h3>Generated Upload Pack</h3>
+          <button id="autofillAllBtn" class="btn btn-sm btn-accent">Autofill on Page</button>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="outTitle">Title / Opening Hook</label>
+            <button class="btn-link copy-btn" data-target="outTitle">Copy</button>
+          </div>
+          <input type="text" id="outTitle" />
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="outCaption">Caption / Description</label>
+            <button class="btn-link copy-btn" data-target="outCaption">Copy</button>
+          </div>
+          <textarea id="outCaption" rows="5"></textarea>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="outHashtags">Hashtags</label>
+            <button class="btn-link copy-btn" data-target="outHashtags">Copy</button>
+          </div>
+          <input type="text" id="outHashtags" />
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="outTags">SEO Tags</label>
+            <button class="btn-link copy-btn" data-target="outTags">Copy</button>
+          </div>
+          <input type="text" id="outTags" />
+        </div>
+
+        <div class="tip-box" id="outTipBox"></div>
+      </div>
+    </section>
+
+    <!-- PROFILE & PAGE TAB -->
+    <section class="panel" id="tab-profile">
+      <div class="card">
+        <div class="card-header">
+          <h3>Scanned Page / Profile</h3>
+          <button id="rescanBtn2" class="btn btn-xs btn-ghost">Refresh</button>
+        </div>
+        <div id="scannedSummary" class="scanned-summary">
+          Open your Instagram profile, YouTube Studio/Channel, LinkedIn profile, or webpage and click <strong>Scan Page</strong>.
+        </div>
+
+        <div class="field">
+          <label for="profileGoal">Optimization Goal</label>
+          <input type="text" id="profileGoal" placeholder="e.g., Get more subscribers, leads, or brand collabs" />
+        </div>
+
+        <button id="auditProfileBtn" class="btn btn-primary full-width">
+          Audit &amp; Rewrite Bio / Page
+        </button>
+      </div>
+
+      <div id="profileResult" class="card hidden">
+        <div class="score-row">
+          <div class="score-badge" id="profileScore">--</div>
+          <p id="profileAuditSummary" class="muted"></p>
+        </div>
+
+        <div class="sub-block">
+          <h4>Improved Bio / Headline Options</h4>
+          <div id="bioOptionsList" class="stack"></div>
+        </div>
+
+        <div class="sub-block">
+          <h4>Key Improvements</h4>
+          <ul id="profileIssuesList" class="bullet-list"></ul>
+        </div>
+
+        <div class="sub-block">
+          <h4>Next Steps</h4>
+          <ul id="profileStepsList" class="bullet-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- REPLIES TAB -->
+    <section class="panel" id="tab-replies">
+      <div class="card">
+        <div id="detectedCommentsWrap" class="hidden">
+          <label>Detected Comments / Messages (click to load)</label>
+          <div id="detectedCommentsChips" class="chips"></div>
+        </div>
+
+        <div class="field">
+          <label for="incomingComment">Comment or DM to Reply To</label>
+          <textarea id="incomingComment" rows="3" placeholder="Paste a comment or DM here, or click Scan Page to pull visible comments..."></textarea>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="replyTone">Reply Goal / Tone</label>
+            <select id="replyTone">
+              <option value="Friendly & Engaging">Friendly &amp; Engaging</option>
+              <option value="Helpful Expert">Helpful Expert</option>
+              <option value="Lead / DM Conversion">Convert to Lead / DM</option>
+              <option value="Witty & Short">Witty &amp; Short</option>
+              <option value="Polite & Calm">Calm (Handle Criticism)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="replyLanguage">Language</label>
+            <select id="replyLanguage">
+              <option value="English">English</option>
+              <option value="Hinglish">Hinglish</option>
+              <option value="Hindi">Hindi</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="generateRepliesBtn" class="btn btn-primary full-width">
+          Draft 3 Replies
+        </button>
+      </div>
+
+      <div id="repliesResult" class="card hidden">
+        <h3>Reply Drafts</h3>
+        <div id="repliesList" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- QUEUE & CONNECTED ACCOUNTS TAB -->
+    <section class="panel" id="tab-queue">
+      <div class="card">
+        <div class="card-header">
+          <h3>Connected Accounts (OAuth)</h3>
+          <div class="media-actions">
+            <button id="openWebAppBtn" class="btn btn-xs btn-secondary">Mobile/Web App</button>
+            <button id="refreshQueueBtn" class="btn btn-xs btn-ghost">Refresh</button>
+          </div>
+        </div>
+        <div id="cloudAccountsList" class="stack">
+          <div class="muted">Connecting to Nexus Cloud Backend...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Automation Queue &amp; History</h3>
+        <div id="cloudJobsList" class="stack">
+          <div class="muted">No jobs loaded yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- API & CLOUD SETTINGS PANEL (AUTO-SAVED) -->
+    <section class="panel" id="tab-settings">
+      <div class="card">
+        <div class="card-header">
+          <h3>API Section</h3>
+          <div class="media-actions">
+            <span id="settingsSaveBadge" class="save-badge">Auto-save ready</span>
+            <button id="closeSettingsBtn" class="btn btn-xs btn-ghost">Back</button>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="setAiProvider">AI Provider</label>
+            <select id="setAiProvider">
+              <option value="gemini">Google Gemini (Free Tier)</option>
+              <option value="groq">Groq (Free Tier)</option>
+              <option value="openai">OpenAI (GPT)</option>
+              <option value="claude">Anthropic Claude</option>
+              <option value="server">Use Cloud Server Default</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setAiModel">Model (optional)</label>
+            <input type="text" id="setAiModel" placeholder="Auto default" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setAiApiKey">Enter API Key (auto-saves as you type)</label>
+          <div class="key-row">
+            <input type="password" id="setAiApiKey" placeholder="Paste Gemini / Groq / OpenAI / Claude API key..." />
+            <button type="button" id="toggleExtKeyBtn" class="btn btn-xs btn-ghost">Show</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setNiche">Your Niche / Channel Topic</label>
+          <input type="text" id="setNiche" placeholder="e.g., Tech tutorials, Fitness coaching, SaaS founder" />
+        </div>
+
+        <div class="field">
+          <label for="setBrandVoice">Brand Voice</label>
+          <textarea id="setBrandVoice" rows="2" placeholder="e.g., Friendly, practical, no jargon, ends with a question"></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Cloud Backend (Render / Local)</h3>
+
+        <div class="field">
+          <label for="setBackendUrl">Cloud Backend URL</label>
+          <div class="key-row">
+            <input type="text" id="setBackendUrl" placeholder="http://localhost:8787 or https://...onrender.com" />
+            <button type="button" id="grantUrlPermBtn" class="btn btn-xs btn-secondary">Connect</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setAccessToken">Access Token (if set on Render server)</label>
+          <input type="password" id="setAccessToken" placeholder="Optional private server token" />
+        </div>
+
+        <div class="field">
+          <label class="check-inline">
+            <input type="checkbox" id="setOfflineDemo" />
+            Allow Offline Demo fallback if no API key &amp; backend offline
+          </label>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
