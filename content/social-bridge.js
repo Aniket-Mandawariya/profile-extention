@@ -647,20 +647,18 @@
    * Browser-native automation: opens the platform composer if needed, attaches media,
    * autofills generated metadata, and optionally clicks Post/Publish.
    */
-  async function runBrowserAutomation({ content, media, autoSubmit }) {
+  async function runBrowserAutomation({ content, media, mediaAlreadyAttachedName, autoSubmit }) {
     const platform = detectPlatform();
     const notes = [];
+    if (mediaAlreadyAttachedName) {
+      notes.push(`attached ${mediaAlreadyAttachedName}`);
+    }
 
     if (platform === 'linkedin') {
       // 1-2. Ensure post section dialog is open
       await ensureLinkedInPostDialogOpen();
 
-      // 3. Add text first while editor is visible
-      const fillRes = autofillUpload(content || {});
-      if (!fillRes.ok) return fillRes;
-      notes.push(...fillRes.filled);
-
-      // 4. Attach file last (after post section is open and text is filled)
+      // 3. Attach media BEFORE filling text so LinkedIn modal transitions don't wipe the text
       if (media?.base64) {
         const fileRes = await attachLinkedInMedia(media);
         if (fileRes.ok) {
@@ -670,16 +668,38 @@
         }
       }
 
+      // 4. Wait for post editor to be visible (e.g. after returning from media Editor) and fill text
+      await waitForSelector([
+        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+        'div[role="dialog"] div[contenteditable="true"]'
+      ], 4500);
+
+      const fillRes = autofillUpload(content || {});
+      if (!fillRes.ok) return fillRes;
+      notes.push(...fillRes.filled);
+
+      // Verify text wasn't cleared by a delayed React re-render
+      await sleep(450);
+      const editorCheck = firstVisible([
+        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+        'div[role="dialog"] div[contenteditable="true"]'
+      ]);
+      if (editorCheck && !(editorCheck.innerText || editorCheck.textContent || '').trim()) {
+        autofillUpload(content || {});
+      }
+
       // 5. Click Post once enabled
       if (autoSubmit) {
-        await sleep(600);
+        await sleep(700);
         const postBtn = await waitForEnabledButton(
           [
             'div[role="dialog"] button.share-actions__primary-action',
             'div[role="dialog"] button[aria-label="Post"]'
           ],
           /^post$/i,
-          5000
+          5500
         );
         if (postBtn) {
           postBtn.click();
@@ -852,6 +872,9 @@
           break;
         case 'ATTACH_MEDIA_FILE':
           sendResponse(await attachMediaFile(message.payload || {}));
+          break;
+        case 'ENSURE_LINKEDIN_DIALOG':
+          sendResponse({ ok: Boolean(await ensureLinkedInPostDialogOpen()) });
           break;
         case 'RUN_BROWSER_AUTOMATE':
           sendResponse(await runBrowserAutomation(message.payload || {}));
