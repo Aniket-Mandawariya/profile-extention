@@ -159,17 +159,26 @@ function buildDemoFallback(task, payload = {}) {
 
 async function callGemini(apiKey, model, systemPrompt, userPrompt) {
   const candidate = model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  const safeModel = candidate === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : candidate;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: { temperature: 0.7, responseMimeType: 'application/json' }
-    })
-  });
+  let usedModel = candidate === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : candidate;
+
+  const callOnce = (m) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { temperature: 0.7, responseMimeType: 'application/json' }
+      })
+    });
+  };
+
+  let res = await callOnce(usedModel);
+  if (res.status === 503 || res.status === 429) {
+    await new Promise((r) => setTimeout(r, 900));
+    res = await callOnce(usedModel);
+  }
   if (!res.ok) {
     const err = await res.text().catch(() => '');
     throw new Error(`Gemini API error (${res.status}): ${err.slice(0, 240)}`);
@@ -177,7 +186,7 @@ async function callGemini(apiKey, model, systemPrompt, userPrompt) {
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new Error('Gemini returned an empty response.');
-  return { ...parseJsonResponse(text), isDemo: false, provider: 'gemini', model: safeModel };
+  return { ...parseJsonResponse(text), isDemo: false, provider: 'gemini', model: usedModel };
 }
 
 async function callOpenAICompatible(baseUrl, providerName, apiKey, model, systemPrompt, userPrompt) {
