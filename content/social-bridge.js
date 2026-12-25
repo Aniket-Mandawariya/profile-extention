@@ -304,15 +304,53 @@
     };
   }
 
-  function findFileInput() {
-    const candidates = queryAllDeep('input[type="file"]');
-    return candidates[candidates.length - 1] || null;
+  function findFileInput(platform = detectPlatform()) {
+    const pickLast = (selectors) => {
+      for (const sel of selectors) {
+        const matches = queryAllDeep(sel);
+        if (matches.length > 0) return matches[matches.length - 1];
+      }
+      return null;
+    };
+
+    if (platform === 'youtube_studio') {
+      // Search inside ytcp-uploads-file-picker / ytcp-uploads-dialog (crossing Shadow DOM host boundaries)
+      for (const hostSel of ['ytcp-uploads-file-picker', 'ytcp-uploads-dialog']) {
+        for (const host of queryAllDeep(hostSel)) {
+          const roots = [host, host.shadowRoot].filter(Boolean);
+          for (const r of roots) {
+            const byName = queryAllDeep('input[type="file"][name="Filedata"]', r);
+            if (byName.length > 0) return byName[byName.length - 1];
+            const videoInputs = queryAllDeep('input[type="file"]', r).filter(
+              (el) => !/image\/jpeg|image\/png/i.test(el.getAttribute('accept') || '')
+            );
+            if (videoInputs.length > 0) return videoInputs[videoInputs.length - 1];
+          }
+        }
+      }
+      return pickLast(['input[type="file"][name="Filedata"]']);
+    }
+    if (platform === 'instagram') {
+      for (const dlg of queryAllDeep('div[role="dialog"]')) {
+        const matches = queryAllDeep('input[type="file"]', dlg);
+        if (matches.length > 0) return matches[matches.length - 1];
+      }
+      return null;
+    }
+    if (platform === 'linkedin') {
+      for (const dlg of queryAllDeep('div[role="dialog"], .media-editor__file-input')) {
+        const matches = queryAllDeep('input[type="file"]', dlg);
+        if (matches.length > 0) return matches[matches.length - 1];
+      }
+      return null;
+    }
+    return pickLast(['input[type="file"]']);
   }
 
-  async function waitForFileInput(timeoutMs = 7000) {
+  async function waitForFileInput(timeoutMs = 7000, platform = detectPlatform()) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const input = findFileInput();
+      const input = findFileInput(platform);
       if (input) return input;
       await sleep(250);
     }
@@ -339,10 +377,10 @@
   }
 
   async function ensureUploadDialogOpen(platform) {
-    if (findFileInput()) return true;
+    if (findFileInput(platform)) return true;
 
     if (platform === 'youtube_studio') {
-      if (!queryAllDeep('ytcp-uploads-dialog').length) {
+      if (!queryAllDeep('ytcp-uploads-file-picker').length) {
         const createBtn =
           (await waitForSelector(['ytcp-button#create-icon', '#create-icon', 'button[aria-label="Create"]'], 6000)) ||
           (await waitByText('ytcp-button, button', /^create$/i, 2000));
@@ -354,7 +392,7 @@
           if (uploadItem) uploadItem.click();
         }
       }
-      return Boolean(await waitForFileInput(7000));
+      return Boolean(await waitForFileInput(7000, 'youtube_studio'));
     }
 
     if (platform === 'instagram') {
@@ -371,7 +409,7 @@
         const postSubItem = await waitByText('a, span, button, div[role="menuitem"]', /^post$/i, 1500);
         if (postSubItem) postSubItem.click();
       }
-      return Boolean(await waitForFileInput(6000));
+      return Boolean(await waitForFileInput(6000, 'instagram'));
     }
 
     if (platform === 'linkedin') {
@@ -394,7 +432,7 @@
           ], 6000);
         }
       }
-      if (!findFileInput()) {
+      if (!findFileInput('linkedin')) {
         const mediaBtn = await waitForSelector([
           'div[role="dialog"] button[aria-label*="Add media" i]',
           'div[role="dialog"] button[aria-label*="Add a photo" i]',
@@ -403,19 +441,19 @@
         ], 3000);
         if (mediaBtn) mediaBtn.click();
       }
-      return Boolean(await waitForFileInput(5000));
+      return Boolean(await waitForFileInput(5000, 'linkedin'));
     }
 
-    return Boolean(findFileInput());
+    return Boolean(findFileInput(platform));
   }
 
   async function attachMediaFile({ name, mimeType, base64 }) {
     const platform = detectPlatform();
-    if (!findFileInput()) {
+    if (!findFileInput(platform)) {
       await ensureUploadDialogOpen(platform);
     }
 
-    const fileInput = findFileInput();
+    const fileInput = findFileInput(platform);
     if (!fileInput) {
       return {
         ok: false,
