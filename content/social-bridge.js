@@ -129,6 +129,9 @@
       }
       el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: value, inputType: 'insertText' }));
       el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      if (typeof KeyboardEvent !== 'undefined') {
+        el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, composed: true, key: ' ' }));
+      }
       return true;
     }
 
@@ -492,15 +495,41 @@
     }
   }
 
+  function isButtonEnabled(el) {
+    if (!el || !isVisible(el)) return false;
+    if (el.disabled) return false;
+    if (el.getAttribute('aria-disabled') === 'true') return false;
+    return true;
+  }
+
+  async function waitForEnabledButton(selectors, textRegex, timeoutMs = 4500) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      for (const sel of selectors) {
+        for (const el of queryAllDeep(sel)) {
+          if (isButtonEnabled(el)) return el;
+        }
+      }
+      if (textRegex) {
+        for (const el of queryAllDeep('div[role="dialog"] button, div[role="dialog"] div[role="button"]')) {
+          const txt = (el.innerText || el.textContent || '').trim();
+          if (textRegex.test(txt) && isButtonEnabled(el)) return el;
+        }
+      }
+      await sleep(250);
+    }
+    return null;
+  }
+
   async function attachLinkedInMedia(media) {
     await ensureLinkedInPostDialogOpen();
 
-    // 1. If a file input is already in the LinkedIn dialog/outlet, attach directly
+    // 1. Check if a file input already exists inside LinkedIn's modal outlets
     let fileInput = findFileInput('linkedin');
     const file = buildFileFromPayload(media);
 
     if (!fileInput) {
-      // 2. Try dropping onto the open LinkedIn editor/dialog first (avoids OS file picker)
+      // 2. Try dropping onto the open LinkedIn post editor first (avoids OS file picker)
       const dropTarget = firstVisible([
         'div[role="dialog"] div.ql-editor',
         'div[role="dialog"] div[role="textbox"]',
@@ -521,16 +550,30 @@
         }
       }
 
-      // 3. Otherwise click Add media -> wait for file input (or Upload from computer)
+      // 3. Otherwise click Add media and detect any file input inside modal or newly mounted
+      const beforeInputs = new Set(queryAllDeep('input[type="file"]'));
       const mediaBtn = await waitForSelector([
         'div[role="dialog"] button[aria-label*="Add media" i]',
         'div[role="dialog"] button[aria-label*="Add a photo" i]',
         'div[role="dialog"] button[aria-label*="Add a video" i]',
         'div[role="dialog"] button[aria-label*="media" i]'
       ], 3000);
+
       if (mediaBtn) {
         mediaBtn.click();
-        fileInput = await waitForFileInput(4000, 'linkedin');
+        const start = Date.now();
+        while (Date.now() - start < 4500) {
+          fileInput = findFileInput('linkedin');
+          if (!fileInput) {
+            const allNow = queryAllDeep('input[type="file"]');
+            fileInput =
+              allNow.find((el) => !beforeInputs.has(el)) ||
+              allNow.find((el) => /image|video/i.test(el.getAttribute('accept') || '')) ||
+              null;
+          }
+          if (fileInput) break;
+          await sleep(250);
+        }
       }
     }
 
@@ -541,6 +584,18 @@
       fileInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       fileInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       showToast(`Attached ${file.name}`);
+
+      // If LinkedIn opened the media Editor step, click enabled Next / Done to return to Post composer
+      await sleep(900);
+      const nextBtn = await waitForEnabledButton(
+        ['div[role="dialog"] button.share-box-footer__primary-btn'],
+        /^(next|done)$/i,
+        3500
+      );
+      if (nextBtn) {
+        nextBtn.click();
+        await sleep(800);
+      }
       return { ok: true, fileName: file.name };
     }
 
@@ -597,44 +652,41 @@
     const notes = [];
 
     if (platform === 'linkedin') {
+      // 1-2. Ensure post section dialog is open
       await ensureLinkedInPostDialogOpen();
 
+      // 3. Add text first while editor is visible
+      const fillRes = autofillUpload(content || {});
+      if (!fillRes.ok) return fillRes;
+      notes.push(...fillRes.filled);
+
+      // 4. Attach file last (after post section is open and text is filled)
       if (media?.base64) {
-        const fileRes = await attachMediaFile(media);
+        const fileRes = await attachLinkedInMedia(media);
         if (fileRes.ok) {
           notes.push(`attached ${media.name}`);
-          await sleep(1400);
-          const nextBtn = await waitByText('div[role="dialog"] button', /^(next|done)$/i, 3000);
-          if (nextBtn) {
-            nextBtn.click();
-            await sleep(800);
-          }
         } else {
           notes.push(fileRes.error);
         }
       }
 
-      const fillRes = autofillUpload(content || {});
-      if (!fillRes.ok) return fillRes;
-      notes.push(...fillRes.filled);
-
+      // 5. Click Post once enabled
       if (autoSubmit) {
-        await sleep(800);
-        let postBtn = firstVisible([
-          'div[role="dialog"] button.share-actions__primary-action:not([disabled])',
-          'div[role="dialog"] button[aria-label="Post"]:not([disabled])'
-        ]);
-        if (!postBtn) {
-          const byTxt = await waitByText('div[role="dialog"] button', /^post$/i, 2500);
-          if (byTxt && !byTxt.disabled && byTxt.getAttribute('aria-disabled') !== 'true') {
-            postBtn = byTxt;
-          }
-        }
+        await sleep(600);
+        const postBtn = await waitForEnabledButton(
+          [
+            'div[role="dialog"] button.share-actions__primary-action',
+            'div[role="dialog"] button[aria-label="Post"]'
+          ],
+          /^post$/i,
+          5000
+        );
         if (postBtn) {
           postBtn.click();
           showToast('Auto-posted on LinkedIn!');
           return { ok: true, status: 'auto_posted', notes };
         }
+        notes.push('Post button stayed disabled or not found');
       }
 
       showToast('LinkedIn post ready — review & click Post');
