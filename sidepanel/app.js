@@ -278,6 +278,18 @@ async function generateUploadPack() {
   }
 }
 
+function resetComposerAfterRun() {
+  $('uploadTopic').value = '';
+  $('autoScheduleAt').value = '';
+  clearMedia();
+  $('uploadResult').classList.add('hidden');
+  $('outTitle').value = '';
+  $('outCaption').value = '';
+  $('outHashtags').value = '';
+  $('outTags').value = '';
+  $('outTipBox').textContent = '';
+}
+
 async function runCompleteAutomate() {
   const platforms = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   if (!platforms.length) {
@@ -362,12 +374,19 @@ async function runCompleteAutomate() {
     const summaryNotes = Object.entries(job.results || {})
       .map(([p, r]) => `${p}: ${r.notes?.join(', ') || r.status || r.error || 'done'}`)
       .join(' | ');
+    const mediaLabel = file?.name || '';
+
+    // Auto-refresh extension state after run so it's clean and ready for the next upload
+    resetComposerAfterRun();
+    await scanActivePage(true);
+    await refreshQueueTab();
+
     showBanner(
       isScheduled
         ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
         : oversizedMedia
-          ? `Opened dialog (${summaryNotes}). Drop "${file.name}" (>30 MB) into the site's upload box, then click Autofill.`
-          : `${job.status}: ${summaryNotes || platforms.join(', ')}`,
+          ? `Opened dialog (${summaryNotes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
+          : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
       job.status === 'failed' ? 'error' : 'success'
     );
   } catch (err) {

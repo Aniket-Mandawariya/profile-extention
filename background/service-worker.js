@@ -123,7 +123,7 @@ function waitForTabReady(tabId, timeoutMs = 15000) {
       if (done) return;
       done = true;
       chrome.tabs.onUpdated.removeListener(listener);
-      setTimeout(resolve, 900);
+      setTimeout(resolve, 1600);
     };
     const listener = (updatedId, info) => {
       if (updatedId === tabId && info.status === 'complete') finish();

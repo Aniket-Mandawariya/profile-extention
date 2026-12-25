@@ -23,9 +23,32 @@
     return rect.width > 0 && rect.height > 0;
   }
 
+  function queryAllDeep(selector, root = document) {
+    const results = [];
+    try {
+      results.push(...root.querySelectorAll(selector));
+    } catch {
+      return results;
+    }
+    const walk = (node) => {
+      for (const el of node.querySelectorAll('*')) {
+        if (el.shadowRoot) {
+          try {
+            results.push(...el.shadowRoot.querySelectorAll(selector));
+          } catch {
+            // Ignore invalid selector inside shadow root
+          }
+          walk(el.shadowRoot);
+        }
+      }
+    };
+    walk(root);
+    return results;
+  }
+
   function firstVisible(selectors, root = document) {
     for (const sel of selectors) {
-      const nodes = root.querySelectorAll(sel);
+      const nodes = queryAllDeep(sel, root);
       for (const el of nodes) {
         if (isVisible(el)) return el;
       }
@@ -85,8 +108,8 @@
       } else {
         el.value = value;
       }
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       return true;
     }
 
@@ -104,8 +127,8 @@
       } catch {
         el.textContent = value;
       }
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: value, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
       return true;
     }
 
@@ -281,26 +304,12 @@
     };
   }
 
-  function queryAllDeep(selector, root = document) {
-    const results = Array.from(root.querySelectorAll(selector));
-    const walk = (node) => {
-      for (const el of node.querySelectorAll('*')) {
-        if (el.shadowRoot) {
-          results.push(...el.shadowRoot.querySelectorAll(selector));
-          walk(el.shadowRoot);
-        }
-      }
-    };
-    walk(root);
-    return results;
-  }
-
   function findFileInput() {
     const candidates = queryAllDeep('input[type="file"]');
     return candidates[candidates.length - 1] || null;
   }
 
-  async function waitForFileInput(timeoutMs = 6000) {
+  async function waitForFileInput(timeoutMs = 7000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       const input = findFileInput();
@@ -319,12 +328,98 @@
     return null;
   }
 
-  function attachMediaFile({ name, mimeType, base64 }) {
+  async function waitByText(selectors, textRegex, timeoutMs = 4000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = findByText(selectors, textRegex);
+      if (found) return found;
+      await sleep(250);
+    }
+    return null;
+  }
+
+  async function ensureUploadDialogOpen(platform) {
+    if (findFileInput()) return true;
+
+    if (platform === 'youtube_studio') {
+      if (!queryAllDeep('ytcp-uploads-dialog').length) {
+        const createBtn =
+          (await waitForSelector(['ytcp-button#create-icon', '#create-icon', 'button[aria-label="Create"]'], 6000)) ||
+          (await waitByText('ytcp-button, button', /^create$/i, 2000));
+        if (createBtn) {
+          createBtn.click();
+          const uploadItem =
+            (await waitForSelector(['#text-item-0', 'tp-yt-paper-item[test-id="upload"]', 'tp-yt-paper-item[test-id="upload-beta"]'], 3000)) ||
+            (await waitByText('tp-yt-paper-item, a, div[role="menuitem"]', /upload videos?/i, 2000));
+          if (uploadItem) uploadItem.click();
+        }
+      }
+      return Boolean(await waitForFileInput(7000));
+    }
+
+    if (platform === 'instagram') {
+      const createIcon =
+        (await waitForSelector([
+          'a[href="#"] svg[aria-label="New post"]',
+          '[aria-label="New post"]',
+          'svg[aria-label="New post"]',
+          '[aria-label="Create"]'
+        ], 5000)) || (await waitByText('a, span, div[role="button"]', /^create$/i, 2000));
+      if (createIcon) {
+        const clickable = createIcon.closest('a, button, div[role="button"]') || createIcon;
+        clickable.click();
+        const postSubItem = await waitByText('a, span, button, div[role="menuitem"]', /^post$/i, 1500);
+        if (postSubItem) postSubItem.click();
+      }
+      return Boolean(await waitForFileInput(6000));
+    }
+
+    if (platform === 'linkedin') {
+      let postBox = firstVisible([
+        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+        'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
+      ]);
+      if (!postBox) {
+        const startPostBtn =
+          (await waitForSelector([
+            'button.share-box-feed-entry__trigger',
+            'button[aria-label*="Start a post" i]',
+            '.share-box-feed-entry__closed-share-box button'
+          ], 5000)) || (await waitByText('button, div[role="button"]', /^start a post$/i, 2000));
+        if (startPostBtn) {
+          startPostBtn.click();
+          postBox = await waitForSelector([
+            'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+            'div[role="dialog"] div[role="textbox"][contenteditable="true"]'
+          ], 6000);
+        }
+      }
+      if (!findFileInput()) {
+        const mediaBtn = await waitForSelector([
+          'div[role="dialog"] button[aria-label*="Add media" i]',
+          'div[role="dialog"] button[aria-label*="Add a photo" i]',
+          'div[role="dialog"] button[aria-label*="Add a video" i]',
+          'div[role="dialog"] button[aria-label*="media" i]'
+        ], 3000);
+        if (mediaBtn) mediaBtn.click();
+      }
+      return Boolean(await waitForFileInput(5000));
+    }
+
+    return Boolean(findFileInput());
+  }
+
+  async function attachMediaFile({ name, mimeType, base64 }) {
+    const platform = detectPlatform();
+    if (!findFileInput()) {
+      await ensureUploadDialogOpen(platform);
+    }
+
     const fileInput = findFileInput();
     if (!fileInput) {
       return {
         ok: false,
-        error: 'No file upload input is open on this page yet. Click Create / Upload on the site first.'
+        error: 'No file upload input is open on this page yet. Open the Create / Upload dialog on the site first.'
       };
     }
 
@@ -338,8 +433,8 @@
     const dt = new DataTransfer();
     dt.items.add(file);
     fileInput.files = dt.files;
-    fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    fileInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    fileInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
 
     showToast(`Attached ${file.name}`);
     return { ok: true, fileName: file.name };
@@ -360,11 +455,11 @@
       ]);
       if (!postBox) {
         const startPostBtn =
-          firstVisible([
+          (await waitForSelector([
             'button.share-box-feed-entry__trigger',
             'button[aria-label*="Start a post" i]',
             '.share-box-feed-entry__closed-share-box button'
-          ]) || findByText('button, div[role="button"]', /^start a post$/i);
+          ], 5000)) || (await waitByText('button, div[role="button"]', /^start a post$/i, 2000));
         if (startPostBtn) {
           startPostBtn.click();
           postBox = await waitForSelector([
@@ -375,32 +470,17 @@
       }
 
       if (media?.base64) {
-        let input = findFileInput();
-        if (!input) {
-          const mediaBtn = firstVisible([
-            'div[role="dialog"] button[aria-label*="Add media" i]',
-            'div[role="dialog"] button[aria-label*="Add a photo" i]',
-            'div[role="dialog"] button[aria-label*="Add a video" i]',
-            'div[role="dialog"] button[aria-label*="media" i]'
-          ]);
-          if (mediaBtn) {
-            mediaBtn.click();
-            input = await waitForFileInput(4000);
-          }
-        }
-        if (input) {
-          const fileRes = attachMediaFile(media);
-          if (fileRes.ok) {
-            notes.push(`attached ${media.name}`);
-            await sleep(1200);
-            const nextBtn = findByText('div[role="dialog"] button', /^(next|done)$/i);
-            if (nextBtn) {
-              nextBtn.click();
-              await sleep(700);
-            }
+        const fileRes = await attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          await sleep(1400);
+          const nextBtn = await waitByText('div[role="dialog"] button', /^(next|done)$/i, 3000);
+          if (nextBtn) {
+            nextBtn.click();
+            await sleep(800);
           }
         } else {
-          notes.push('media input not open');
+          notes.push(fileRes.error);
         }
       }
 
@@ -426,28 +506,13 @@
     }
 
     if (platform === 'youtube_studio') {
-      if (!document.querySelector('ytcp-uploads-dialog')) {
-        const createBtn =
-          firstVisible(['ytcp-button#create-icon', '#create-icon', 'button[aria-label="Create"]']) ||
-          findByText('ytcp-button, button', /^create$/i);
-        if (createBtn) {
-          createBtn.click();
-          await sleep(500);
-          const uploadItem =
-            firstVisible(['#text-item-0', 'tp-yt-paper-item[test-id="upload"]', 'tp-yt-paper-item[test-id="upload-beta"]']) ||
-            findByText('tp-yt-paper-item, a, div[role="menuitem"]', /upload videos?/i);
-          if (uploadItem) uploadItem.click();
-        }
-      }
+      await ensureUploadDialogOpen('youtube_studio');
 
       if (media?.base64) {
-        const fileInput = await waitForFileInput(6000);
-        if (fileInput) {
-          const fileRes = attachMediaFile(media);
-          if (fileRes.ok) {
-            notes.push(`attached ${media.name}`);
-            await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 10000);
-          }
+        const fileRes = await attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 12000);
         } else {
           notes.push('YouTube upload input not detected');
         }
@@ -469,40 +534,22 @@
     }
 
     if (platform === 'instagram') {
-      if (!document.querySelector('div[role="dialog"] input[type="file"]')) {
-        const createIcon =
-          firstVisible([
-            'a[href="#"] svg[aria-label="New post"]',
-            '[aria-label="New post"]',
-            'svg[aria-label="New post"]',
-            '[aria-label="Create"]'
-          ]) || findByText('a, span, div[role="button"]', /^create$/i);
-        if (createIcon) {
-          const clickable = createIcon.closest('a, button, div[role="button"]') || createIcon;
-          clickable.click();
-          await sleep(500);
-          const postSubItem = findByText('a, span, button, div[role="menuitem"]', /^post$/i);
-          if (postSubItem) postSubItem.click();
-        }
-      }
+      await ensureUploadDialogOpen('instagram');
 
       if (media?.base64) {
-        const fileInput = await waitForFileInput(6000);
-        if (fileInput) {
-          const fileRes = attachMediaFile(media);
-          if (fileRes.ok) {
-            notes.push(`attached ${media.name}`);
-            for (let step = 0; step < 2; step += 1) {
-              await sleep(900);
-              const nextBtn = findByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^next$/i);
-              if (nextBtn) {
-                nextBtn.click();
-              } else {
-                break;
-              }
+        const fileRes = await attachMediaFile(media);
+        if (fileRes.ok) {
+          notes.push(`attached ${media.name}`);
+          for (let step = 0; step < 2; step += 1) {
+            await sleep(1000);
+            const nextBtn = await waitByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^next$/i, 2500);
+            if (nextBtn) {
+              nextBtn.click();
+            } else {
+              break;
             }
-            await waitForSelector(['div[role="dialog"] div[aria-label*="Write a caption" i]', 'div[role="dialog"] textarea'], 5000);
           }
+          await waitForSelector(['div[role="dialog"] div[aria-label*="Write a caption" i]', 'div[role="dialog"] textarea'], 5000);
         } else {
           notes.push('Instagram file input not detected');
         }
@@ -610,7 +657,7 @@
           sendResponse(fillBio(message.text || ''));
           break;
         case 'ATTACH_MEDIA_FILE':
-          sendResponse(attachMediaFile(message.payload || {}));
+          sendResponse(await attachMediaFile(message.payload || {}));
           break;
         case 'RUN_BROWSER_AUTOMATE':
           sendResponse(await runBrowserAutomation(message.payload || {}));
