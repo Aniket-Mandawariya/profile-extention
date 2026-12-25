@@ -100,14 +100,24 @@ function renderAccounts(connections, oauthConfigured) {
       <div></div>
     `;
     const btn = document.createElement('button');
-    btn.className = 'btn btn-sm ' + (conn.connected ? 'btn-ghost' : 'btn-secondary');
-    btn.textContent = conn.connected ? 'Disconnect' : 'Connect';
+    btn.className = 'btn btn-sm ' + (conn.connected ? 'btn-ghost' : configured ? 'btn-secondary' : 'btn-ghost');
+    btn.textContent = conn.connected ? 'Disconnect' : configured ? 'Connect' : 'Setup OAuth';
     btn.addEventListener('click', async () => {
       try {
         if (conn.connected) {
           await apiFetch(`/api/oauth/${plat}/disconnect`, { method: 'POST' });
           showAlert(`${plat} disconnected.`);
           refreshAll();
+        } else if (!configured) {
+          const needed = {
+            youtube: 'YOUTUBE_CLIENT_ID & YOUTUBE_CLIENT_SECRET',
+            instagram: 'META_APP_ID & META_APP_SECRET',
+            linkedin: 'LINKEDIN_CLIENT_ID & LINKEDIN_CLIENT_SECRET'
+          }[plat];
+          showAlert(
+            `To connect ${plat}, add ${needed} in Render Environment Variables. Callback URL: ${location.origin}/api/oauth/${plat}/callback`,
+            'error'
+          );
         } else {
           const tokenQuery = state.prefs.token ? `&token=${encodeURIComponent(state.prefs.token)}` : '';
           location.href = `/api/oauth/${plat}/start?returnTo=/${tokenQuery}`;

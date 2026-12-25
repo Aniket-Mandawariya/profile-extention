@@ -162,9 +162,33 @@ export function createNexusServer(dataDir = path.join(__dirname, 'data')) {
         if (oauthStartMatch && req.method === 'GET') {
           const platform = oauthStartMatch[1];
           const returnTo = url.searchParams.get('returnTo') || '/';
-          const authUrl = buildOAuthStartUrl(platform, store, returnTo);
-          res.writeHead(302, { Location: authUrl });
-          return res.end();
+          try {
+            const authUrl = buildOAuthStartUrl(platform, store, returnTo);
+            res.writeHead(302, { Location: authUrl });
+            return res.end();
+          } catch (oauthErr) {
+            const { publicBaseUrl } = getPublicConfig();
+            const callbackUrl = `${publicBaseUrl}/api/oauth/${platform}/callback`;
+            const keyMap = {
+              youtube: 'YOUTUBE_CLIENT_ID & YOUTUBE_CLIENT_SECRET (Google Cloud Console)',
+              instagram: 'META_APP_ID & META_APP_SECRET (Meta Developer Portal)',
+              linkedin: 'LINKEDIN_CLIENT_ID & LINKEDIN_CLIENT_SECRET (LinkedIn Developer Portal)'
+            };
+            return sendHtml(
+              res,
+              400,
+              `<html><body style="font-family:system-ui,sans-serif;background:#0b0e1a;color:#f8fafc;padding:32px;max-width:640px;margin:auto">
+                <h2 style="margin-top:0">${platform.toUpperCase()} OAuth Not Configured Yet</h2>
+                <p style="color:#cbd5e1">${oauthErr.message}</p>
+                <div style="background:#13182b;border:1px solid rgba(148,163,184,0.25);border-radius:12px;padding:16px;margin:16px 0">
+                  <p style="margin:0 0 8px"><strong>1. Add these Environment Variables on Render:</strong><br/><code>${keyMap[platform]}</code></p>
+                  <p style="margin:0"><strong>2. Set this Redirect / Callback URI in your Developer App:</strong><br/><code>${callbackUrl}</code></p>
+                </div>
+                <p style="color:#94a3b8;font-size:13px">Until OAuth is added, you can still use Manual Copilot in the Chrome Extension and Simulated Queue mode.</p>
+                <a href="/" style="display:inline-block;margin-top:8px;padding:10px 16px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">Back to Nexus Studio</a>
+              </body></html>`
+            );
+          }
         }
 
         const oauthDisconnectMatch = pathname.match(/^\/api\/oauth\/(youtube|instagram|linkedin)\/disconnect$/);

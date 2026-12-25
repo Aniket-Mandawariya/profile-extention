@@ -532,11 +532,19 @@ async function refreshQueueTab() {
         </div>
       `;
       const btn = row.querySelector('button');
-      btn.textContent = conn.connected ? 'Disconnect' : 'Connect';
+      btn.className = `btn btn-xs ${conn.connected ? 'btn-ghost' : configured ? 'btn-secondary' : 'btn-ghost'}`;
+      btn.textContent = conn.connected ? 'Disconnect' : configured ? 'Connect' : 'Setup OAuth';
       btn.addEventListener('click', async () => {
         if (conn.connected) {
           await cloudFetch(`/api/oauth/${plat}/disconnect`, { method: 'POST' });
           refreshQueueTab();
+        } else if (!configured) {
+          const needed = {
+            youtube: 'YOUTUBE_CLIENT_ID & YOUTUBE_CLIENT_SECRET',
+            instagram: 'META_APP_ID & META_APP_SECRET',
+            linkedin: 'LINKEDIN_CLIENT_ID & LINKEDIN_CLIENT_SECRET'
+          }[plat];
+          showBanner(`Add ${needed} in Render Environment to connect ${plat}.`, 'error');
         } else {
           const tok = state.settings?.accessToken?.trim()
             ? `?token=${encodeURIComponent(state.settings.accessToken.trim())}`
