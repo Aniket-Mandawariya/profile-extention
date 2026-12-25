@@ -19,14 +19,16 @@ const PLATFORM_LABELS = {
 
 const $ = (id) => document.getElementById(id);
 
-function showBanner(msg, type = 'success') {
+function showBanner(msg, type = 'success', sticky = false) {
   const banner = $('statusBanner');
   banner.textContent = msg;
   banner.className = `status-banner ${type}`;
   clearTimeout(showBanner._timer);
-  showBanner._timer = setTimeout(() => {
-    banner.className = 'status-banner hidden';
-  }, 4500);
+  if (!sticky && type !== 'error') {
+    showBanner._timer = setTimeout(() => {
+      banner.className = 'status-banner hidden';
+    }, 6500);
+  }
 }
 
 async function sendBg(message) {
@@ -299,7 +301,9 @@ async function generateUploadPack() {
     showBanner(
       oversizedMedia
         ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
-        : `${platform}: ${notes} — review & click Publish (refreshed)`
+        : `${platform}: ${notes} — review & click Publish (refreshed)`,
+      'success',
+      true
     );
   } catch (err) {
     showBanner(err.message, 'error');
@@ -417,7 +421,8 @@ async function runCompleteAutomate() {
         : oversizedMedia
           ? `Opened dialog (${summaryNotes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
           : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
-      job.status === 'failed' ? 'error' : 'success'
+      job.status === 'failed' ? 'error' : 'success',
+      true
     );
   } catch (err) {
     showBanner(err.message, 'error');

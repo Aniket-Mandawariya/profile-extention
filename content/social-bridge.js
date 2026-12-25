@@ -14,7 +14,7 @@
   }
 
   function isVisible(el) {
-    if (!el || !(el instanceof HTMLElement)) return false;
+    if (!el || !(el instanceof Element)) return false;
     const style = getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
       return false;
@@ -447,27 +447,60 @@
     return Boolean(findFileInput(platform));
   }
 
+  function buildFileFromPayload({ name, mimeType, base64 }) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], name || 'nexus-upload', { type: mimeType || 'application/octet-stream' });
+  }
+
+  function tryDropFile(targetEl, file) {
+    if (!targetEl || typeof DragEvent === 'undefined') return false;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      for (const evtName of ['dragenter', 'dragover', 'drop']) {
+        const evt = new DragEvent(evtName, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          dataTransfer: dt
+        });
+        targetEl.dispatchEvent(evt);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function attachMediaFile({ name, mimeType, base64 }) {
     const platform = detectPlatform();
     if (!findFileInput(platform)) {
       await ensureUploadDialogOpen(platform);
     }
 
+    const file = buildFileFromPayload({ name, mimeType, base64 });
     const fileInput = findFileInput(platform);
     if (!fileInput) {
+      // Fallback: drop directly onto open dialog/editor (works on LinkedIn & dropzones)
+      const dropTarget = firstVisible([
+        'div[role="dialog"] div.ql-editor',
+        'div[role="dialog"] form',
+        'div[role="dialog"]'
+      ]);
+      if (dropTarget && tryDropFile(dropTarget, file)) {
+        showToast(`Dropped ${file.name}`);
+        return { ok: true, fileName: file.name, method: 'drop' };
+      }
       return {
         ok: false,
         error: 'No file upload input is open on this page yet. Open the Create / Upload dialog on the site first.'
       };
     }
 
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    const file = new File([bytes], name || 'nexus-upload', { type: mimeType || 'application/octet-stream' });
     const dt = new DataTransfer();
     dt.items.add(file);
     fileInput.files = dt.files;
@@ -578,9 +611,15 @@
         const fileRes = await attachMediaFile(media);
         if (fileRes.ok) {
           notes.push(`attached ${media.name}`);
+          await sleep(900);
+          // If Instagram is still showing the initial file picker screen, also fire a drop event on the dialog
+          if (findFileInput('instagram') && !firstVisible(['div[role="dialog"] button, div[role="dialog"] div[role="button"]'])) {
+            const dlg = firstVisible(['div[role="dialog"] form', 'div[role="dialog"]']);
+            if (dlg) tryDropFile(dlg, buildFileFromPayload(media));
+          }
           for (let step = 0; step < 2; step += 1) {
             await sleep(1000);
-            const nextBtn = await waitByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^next$/i, 2500);
+            const nextBtn = await waitByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^next$/i, 3000);
             if (nextBtn) {
               nextBtn.click();
             } else {
