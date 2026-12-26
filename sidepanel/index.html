@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nexus AI Copilot</title>
+  <title>Nexus AI Copilot &amp; Autopilot</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -20,8 +20,8 @@
         <button id="scanBtn" class="btn btn-ghost btn-sm" title="Scan active browser page">
           Scan Page
         </button>
-        <button id="settingsToggleBtn" class="btn btn-secondary btn-sm" title="API Keys &amp; Settings">
-          API ⚙
+        <button id="settingsToggleBtn" class="btn btn-secondary btn-sm" title="Content Setup &amp; API Key">
+          Setup &amp; API
         </button>
       </div>
     </header>
@@ -51,8 +51,23 @@
       <button class="tab" data-tab="queue">Queue</button>
     </nav>
 
-    <!-- UPLOAD & POST TAB (MANUAL + BROWSER AUTOMATE BOTH) -->
+    <!-- UPLOAD & POST TAB (MANUAL + COMPLETE AUTOPILOT) -->
     <section class="panel active" id="tab-upload">
+      <!-- Active Autopilot Status Card -->
+      <div id="autopilotStatusCard" class="card quick-api-card hidden">
+        <div class="card-header">
+          <div>
+            <strong id="autopilotHeadline">Autopilot Active</strong>
+            <div class="muted" id="autopilotNextRun" style="font-size:11px">Next run: --</div>
+          </div>
+          <div class="media-actions">
+            <button id="autopilotRunNowBtn" class="btn btn-xs btn-accent">Run Now</button>
+            <button id="autopilotPauseBtn" class="btn btn-xs btn-secondary">Pause</button>
+            <button id="autopilotStopBtn" class="btn btn-xs btn-ghost">Stop</button>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h3>Mode</h3>
@@ -60,6 +75,11 @@
             <button type="button" class="mode-btn active" data-op-mode="manual">Manual Copilot</button>
             <button type="button" class="mode-btn" data-op-mode="automate">Complete Automate</button>
           </div>
+        </div>
+
+        <div id="setupSummaryBar" class="tip-box setup-bar hidden">
+          <span id="setupSummaryText"></span>
+          <button type="button" id="editSetupBtn" class="btn-link">Edit Setup</button>
         </div>
 
         <div class="row-2">
@@ -83,7 +103,7 @@
         </div>
 
         <div class="field hidden" id="autoPlatformsWrap">
-          <label>Target Tabs in Your Browser (Zero Server Access)</label>
+          <label>Target Platforms in Chrome (1-Click Multi-Post)</label>
           <div class="checks">
             <label class="check"><input type="checkbox" name="autoPlat" value="youtube" checked /> YouTube Studio</label>
             <label class="check"><input type="checkbox" name="autoPlat" value="instagram" /> Instagram</label>
@@ -91,27 +111,90 @@
           </div>
         </div>
 
-        <div class="field">
-          <label>Video or Image</label>
+        <!-- Topic Mode (Automate supports Auto-Pick from Setup) -->
+        <div class="field hidden" id="autoTopicModeWrap">
+          <label for="autoTopicMode">Topic Source</label>
+          <select id="autoTopicMode">
+            <option value="auto">AI Auto-Pick from My Content Setup (No typing needed)</option>
+            <option value="custom">Custom Topic Below</option>
+          </select>
+        </div>
+
+        <div class="field" id="topicFieldWrap">
+          <label for="uploadTopic">Topic / Post Idea (or leave blank to auto-pick from Setup)</label>
+          <textarea id="uploadTopic" rows="2" placeholder="e.g., 5 AI workflow hacks for creators (or leave blank for AI auto-topic)..."></textarea>
+        </div>
+
+        <!-- Media Section: File Picker + Free AI Visual/Video Generator -->
+        <div class="field" id="manualMediaWrap">
+          <div class="label-row">
+            <label>Video or Image (Up to 100 MB or AI-Generated)</label>
+            <div class="media-actions">
+              <button type="button" id="genAiImageBtn" class="btn-link">AI Image (PNG)</button>
+              <button type="button" id="genAiVideoBtn" class="btn-link">AI Short Video</button>
+            </div>
+          </div>
           <label class="dropzone" for="mediaFileInput" id="mediaDropzone">
             <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
-            <span id="mediaPlaceholder">Choose video or image to preview &amp; attach in Chrome</span>
+            <span id="mediaPlaceholder">Choose video/image (up to 100 MB) or click AI Image / AI Short Video</span>
           </label>
           <div id="mediaPreviewBox" class="media-preview hidden">
             <div id="mediaPreviewContainer"></div>
             <div class="media-meta">
               <span id="mediaMetaText"></span>
               <div class="media-actions">
-                <button id="attachToPageBtn" class="btn btn-xs btn-secondary">Attach to Page</button>
+                <button id="attachToPageBtn" class="btn btn-xs btn-secondary">Attach</button>
                 <button id="clearMediaBtn" class="btn btn-xs btn-ghost">Clear</button>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="field">
-          <label for="uploadTopic">What is your video or post about?</label>
-          <textarea id="uploadTopic" rows="3" placeholder="e.g., 5 AI workflow hacks for creators, or launching our new site..."></textarea>
+        <div class="row-2 hidden" id="autoOptionsWrap">
+          <div class="field">
+            <label for="autoMediaKind">Auto-Media</label>
+            <select id="autoMediaKind">
+              <option value="image">AI Graphic Card (PNG)</option>
+              <option value="video">AI Motion Short Video (.webm)</option>
+              <option value="selected">Use Selected File Above</option>
+              <option value="none">Text Only (No Media)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="autoScheduleType">Schedule</label>
+            <select id="autoScheduleType">
+              <option value="now">Run Now (1-Click)</option>
+              <option value="once">One-Time Date/Time</option>
+              <option value="daily">Daily Autopilot</option>
+              <option value="weekly">Weekly Autopilot</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row-2 hidden" id="autoOnceWrap">
+          <div class="field" style="grid-column: 1 / -1">
+            <label for="autoScheduleAt">Run Date &amp; Time</label>
+            <input type="datetime-local" id="autoScheduleAt" />
+          </div>
+        </div>
+
+        <div class="row-2 hidden" id="autoRecurringWrap">
+          <div class="field hidden" id="autoWeekdayWrap">
+            <label for="autoWeekday">Day of Week</label>
+            <select id="autoWeekday">
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+              <option value="0">Sunday</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="autoTimeOfDay">Time of Day</label>
+            <input type="time" id="autoTimeOfDay" value="18:00" />
+          </div>
         </div>
 
         <div class="row-2">
@@ -125,17 +208,12 @@
               <option value="Concise">Short &amp; Punchy</option>
             </select>
           </div>
-          <div class="field" id="scheduleFieldWrap" style="display:none">
-            <label for="autoScheduleAt">Schedule in Chrome (optional)</label>
-            <input type="datetime-local" id="autoScheduleAt" />
+          <div class="field align-end">
+            <label class="check-inline" style="padding-bottom:6px">
+              <input type="checkbox" id="autoSubmitToggle" checked />
+              Auto-Publish / Post
+            </label>
           </div>
-        </div>
-
-        <div class="field">
-          <label class="check-inline">
-            <input type="checkbox" id="autoSubmitToggle" checked />
-            Auto-click Post / Share (don't keep as draft)
-          </label>
         </div>
 
         <div id="manualActionRow">
@@ -146,10 +224,10 @@
 
         <div id="automateActionRow" class="hidden stack">
           <button id="runAutomateBtn" class="btn btn-primary full-width">
-            Run
+            Run / Start Autopilot
           </button>
           <div class="muted" style="font-size:11px">
-            Runs 100% locally in your Chrome browser using your logged-in sessions — nothing is sent to any external server.
+            Picks fresh topics from your Content Setup, renders AI PNG/WebM media locally, and posts across selected Chrome tabs.
           </div>
         </div>
       </div>
@@ -172,7 +250,7 @@
             <label for="outCaption">Caption / Description</label>
             <button class="btn-link copy-btn" data-target="outCaption">Copy</button>
           </div>
-          <textarea id="outCaption" rows="5"></textarea>
+          <textarea id="outCaption" rows="4"></textarea>
         </div>
 
         <div class="field">
@@ -298,23 +376,82 @@
       </div>
 
       <div class="card">
-        <h3>Local Automation Queue</h3>
+        <h3>Autopilot &amp; Local Queue</h3>
         <div id="localJobsList" class="stack">
           <div class="muted">No local automation jobs yet.</div>
         </div>
       </div>
     </section>
 
-    <!-- API & PREFERENCES PANEL (AUTO-SAVED IN CHROME) -->
+    <!-- CONTENT SETUP & API PANEL (AUTO-SAVED IN CHROME) -->
     <section class="panel" id="tab-settings">
       <div class="card">
         <div class="card-header">
-          <h3>API Section (Stored Locally)</h3>
+          <h3>Creator Content Setup (For Autopilot)</h3>
           <div class="media-actions">
             <span id="settingsSaveBadge" class="save-badge">Auto-save ready</span>
             <button id="closeSettingsBtn" class="btn btn-xs btn-ghost">Back</button>
           </div>
         </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="setContentType">Content Type</label>
+            <select id="setContentType">
+              <option value="Educational / Tips">Educational / Tips</option>
+              <option value="Tech & AI">Tech &amp; AI</option>
+              <option value="Business & Growth">Business &amp; Growth</option>
+              <option value="Motivation & Mindset">Motivation &amp; Mindset</option>
+              <option value="Fitness & Lifestyle">Fitness &amp; Lifestyle</option>
+              <option value="Finance & Career">Finance &amp; Career</option>
+              <option value="Entertainment & Storytelling">Entertainment / Story</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setPrefLang">Default Language</label>
+            <select id="setPrefLang">
+              <option value="English">English</option>
+              <option value="Hinglish">Hinglish</option>
+              <option value="Hindi">Hindi</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setNiche">Your Niche / Channel Topic</label>
+          <input type="text" id="setNiche" placeholder="e.g., AI tools for students &amp; creators, SaaS tips" />
+        </div>
+
+        <div class="field">
+          <label for="setAudience">Target Audience</label>
+          <input type="text" id="setAudience" placeholder="e.g., Freelancers, developers, beginners in India" />
+        </div>
+
+        <div class="field">
+          <label for="setPillars">Topic Pillars (AI picks topics from these)</label>
+          <textarea id="setPillars" rows="2" placeholder="e.g., Daily AI hacks, productivity tools, workflow breakdowns, mistakes to avoid"></textarea>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="setPrefTone">Default Tone</label>
+            <select id="setPrefTone">
+              <option value="Engaging">Engaging</option>
+              <option value="Viral Hook">Viral / Hooky</option>
+              <option value="Professional">Professional</option>
+              <option value="Storytelling">Storytelling</option>
+              <option value="Concise">Short &amp; Punchy</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setBrandVoice">Brand Voice</label>
+            <input type="text" id="setBrandVoice" placeholder="e.g., Friendly, practical, no fluff" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>API Section (Stored Locally)</h3>
 
         <div class="row-2">
           <div class="field">
@@ -339,16 +476,6 @@
             <input type="password" id="setAiApiKey" placeholder="Paste Gemini / Groq / OpenAI / Claude API key..." />
             <button type="button" id="toggleExtKeyBtn" class="btn btn-xs btn-ghost">Show</button>
           </div>
-        </div>
-
-        <div class="field">
-          <label for="setNiche">Your Niche / Channel Topic</label>
-          <input type="text" id="setNiche" placeholder="e.g., Tech tutorials, Fitness coaching, SaaS founder" />
-        </div>
-
-        <div class="field">
-          <label for="setBrandVoice">Brand Voice</label>
-          <textarea id="setBrandVoice" rows="2" placeholder="e.g., Friendly, practical, no jargon, ends with a question"></textarea>
         </div>
 
         <div class="field">

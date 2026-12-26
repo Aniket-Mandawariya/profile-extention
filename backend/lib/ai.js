@@ -30,23 +30,32 @@ function buildPrompts(task, payload = {}) {
   const systemPrompt = `You are Nexus, an expert social media strategist, YouTube/Instagram/LinkedIn growth copilot, and web profile optimizer. ${voiceContext} Respond ONLY with valid JSON matching the exact requested schema. Do not include commentary outside JSON.`;
 
   if (task === 'upload_pack') {
+    const autoPick = Boolean(payload.autoPickTopic || !payload.topic?.trim());
     return {
       systemPrompt,
-      userPrompt: `Create an upload metadata pack for platform "${payload.platform || 'youtube'}".
+      userPrompt: `Create an upload metadata + visual card pack for platform "${payload.platform || 'youtube'}".
 Language: ${payload.language || 'English'}
 Tone: ${payload.tone || 'Engaging'}
-Topic / Context: ${payload.topic || 'General update'}
-Media info: ${payload.mediaName ? `${payload.mediaType || 'media'} file "${payload.mediaName}" (${payload.mediaSize || ''})` : 'None attached'}
+${autoPick ? 'Topic mode: AUTO-PICK a fresh, high-performing topic tailored to the creator.' : `Topic / Context: ${payload.topic}`}
+Media info: ${payload.mediaName ? `${payload.mediaType || 'media'} file "${payload.mediaName}" (${payload.mediaSize || ''})` : 'Generate visual script too'}
 Scanned page context: ${JSON.stringify(payload.pageSummary || {})}
 
 Return JSON with exact keys:
 {
-  "title": "compelling title or opening hook (max 95 chars for YouTube, punchy hook for IG/LinkedIn)",
+  "pickedTopic": "specific topic chosen (3-8 words)",
+  "title": "compelling title or opening hook",
   "caption": "platform-ready description or post body with clear spacing and a CTA",
   "hashtags": "5-10 relevant hashtags separated by spaces",
   "tags": "comma-separated SEO tags/keywords",
   "thumbnailIdea": "concise thumbnail or cover visual suggestion",
-  "bestTimeTip": "1 short tip specific to this platform and post"
+  "bestTimeTip": "1 short tip specific to this platform and post",
+  "visual": {
+    "theme": "indigo | emerald | amber | rose | cyan",
+    "badge": "1-2 word label",
+    "headline": "punchy 5-8 word headline",
+    "points": ["point 1", "point 2", "point 3"],
+    "cta": "short CTA"
+  }
 }`
     };
   }

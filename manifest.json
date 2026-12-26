@@ -9,7 +9,8 @@
     "scripting",
     "storage",
     "tabs",
-    "alarms"
+    "alarms",
+    "offscreen"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",

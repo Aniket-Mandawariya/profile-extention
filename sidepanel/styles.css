@@ -213,6 +213,13 @@ body {
   background: rgba(99, 102, 241, 0.12);
 }
 
+.setup-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .tab {
   border: none;
   background: transparent;

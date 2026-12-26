@@ -3,6 +3,21 @@
   window.__nexusBridgeLoaded = true;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const chunkBuffers = new Map();
+
+  function resolveMediaPayload(media, mediaChunkId) {
+    if (media?.base64) return media;
+    if (mediaChunkId && chunkBuffers.has(mediaChunkId)) {
+      const entry = chunkBuffers.get(mediaChunkId);
+      chunkBuffers.delete(mediaChunkId);
+      return {
+        name: entry.name,
+        mimeType: entry.mimeType,
+        base64: entry.chunks.join('')
+      };
+    }
+    return null;
+  }
 
   function detectPlatform() {
     const host = location.hostname.toLowerCase();
@@ -647,7 +662,8 @@
    * Browser-native automation: opens the platform composer if needed, attaches media,
    * autofills generated metadata, and optionally clicks Post/Publish.
    */
-  async function runBrowserAutomation({ content, media, mediaAlreadyAttachedName, autoSubmit }) {
+  async function runBrowserAutomation({ content, media, mediaChunkId, mediaAlreadyAttachedName, autoSubmit }) {
+    const resolvedMedia = resolveMediaPayload(media, mediaChunkId);
     const platform = detectPlatform();
     const notes = [];
     if (mediaAlreadyAttachedName) {
@@ -659,10 +675,10 @@
       await ensureLinkedInPostDialogOpen();
 
       // 3. Attach media BEFORE filling text so LinkedIn modal transitions don't wipe the text
-      if (media?.base64) {
-        const fileRes = await attachLinkedInMedia(media);
+      if (resolvedMedia?.base64) {
+        const fileRes = await attachLinkedInMedia(resolvedMedia);
         if (fileRes.ok) {
-          notes.push(`attached ${media.name}`);
+          notes.push(`attached ${resolvedMedia.name}`);
         } else {
           notes.push(fileRes.error);
         }
@@ -716,10 +732,10 @@
     if (platform === 'youtube_studio') {
       await ensureUploadDialogOpen('youtube_studio');
 
-      if (media?.base64) {
-        const fileRes = await attachMediaFile(media);
+      if (resolvedMedia?.base64) {
+        const fileRes = await attachMediaFile(resolvedMedia);
         if (fileRes.ok) {
-          notes.push(`attached ${media.name}`);
+          notes.push(`attached ${resolvedMedia.name}`);
           await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 12000);
         } else {
           notes.push('YouTube upload input not detected');
@@ -729,6 +745,40 @@
       const fillRes = autofillUpload(content || {});
       if (fillRes.ok) {
         notes.push(...fillRes.filled);
+
+        if (autoSubmit) {
+          await sleep(600);
+          const notKids = firstVisible([
+            'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]',
+            'tp-yt-paper-radio-button[name*="NOT_MFK"]'
+          ]);
+          if (notKids) notKids.click();
+
+          for (let step = 0; step < 3; step += 1) {
+            await sleep(600);
+            const nextBtn = await waitForEnabledButton(['ytcp-button#next-button', '#next-button'], /^next$/i, 3000);
+            if (nextBtn) {
+              nextBtn.click();
+            } else {
+              break;
+            }
+          }
+
+          await sleep(700);
+          const publicRadio = await waitForSelector([
+            'tp-yt-paper-radio-button[name="PUBLIC"]',
+            '#privacy-radios tp-yt-paper-radio-button[name="PUBLIC"]'
+          ], 3000);
+          if (publicRadio) publicRadio.click();
+
+          const publishBtn = await waitForEnabledButton(['ytcp-button#done-button', '#done-button'], /^(publish|save)$/i, 4500);
+          if (publishBtn) {
+            publishBtn.click();
+            showToast('Published on YouTube Studio!');
+            return { ok: true, status: 'auto_posted', notes };
+          }
+        }
+
         showToast('YouTube Studio filled — choose audience & Publish');
         return { ok: true, status: 'autofilled', notes };
       }
@@ -744,15 +794,14 @@
     if (platform === 'instagram') {
       await ensureUploadDialogOpen('instagram');
 
-      if (media?.base64) {
-        const fileRes = await attachMediaFile(media);
+      if (resolvedMedia?.base64) {
+        const fileRes = await attachMediaFile(resolvedMedia);
         if (fileRes.ok) {
-          notes.push(`attached ${media.name}`);
+          notes.push(`attached ${resolvedMedia.name}`);
           await sleep(900);
-          // If Instagram is still showing the initial file picker screen, also fire a drop event on the dialog
           if (findFileInput('instagram') && !firstVisible(['div[role="dialog"] button, div[role="dialog"] div[role="button"]'])) {
             const dlg = firstVisible(['div[role="dialog"] form', 'div[role="dialog"]']);
-            if (dlg) tryDropFile(dlg, buildFileFromPayload(media));
+            if (dlg) tryDropFile(dlg, buildFileFromPayload(resolvedMedia));
           }
           for (let step = 0; step < 2; step += 1) {
             await sleep(1000);
@@ -773,8 +822,12 @@
       if (fillRes.ok) {
         notes.push(...fillRes.filled);
         if (autoSubmit) {
-          await sleep(500);
-          const shareBtn = findByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^share$/i);
+          await sleep(600);
+          const shareBtn = await waitForEnabledButton(
+            ['div[role="dialog"] button, div[role="dialog"] div[role="button"]'],
+            /^share$/i,
+            4000
+          );
           if (shareBtn) {
             shareBtn.click();
             showToast('Shared on Instagram!');
@@ -870,9 +923,25 @@
         case 'FILL_BIO':
           sendResponse(fillBio(message.text || ''));
           break;
-        case 'ATTACH_MEDIA_FILE':
-          sendResponse(await attachMediaFile(message.payload || {}));
+        case 'CHUNK_MEDIA_START': {
+          const { id, name, mimeType } = message.payload || {};
+          chunkBuffers.set(id, { name, mimeType, chunks: [] });
+          sendResponse({ ok: true });
           break;
+        }
+        case 'CHUNK_MEDIA_APPEND': {
+          const { id, chunk } = message.payload || {};
+          const entry = chunkBuffers.get(id);
+          if (!entry) throw new Error('Chunk buffer not found.');
+          entry.chunks.push(chunk);
+          sendResponse({ ok: true });
+          break;
+        }
+        case 'ATTACH_MEDIA_FILE': {
+          const resolved = resolveMediaPayload(message.payload, message.payload?.mediaChunkId) || message.payload || {};
+          sendResponse(await attachMediaFile(resolved));
+          break;
+        }
         case 'ENSURE_LINKEDIN_DIALOG':
           sendResponse({ ok: Boolean(await ensureLinkedInPostDialogOpen()) });
           break;

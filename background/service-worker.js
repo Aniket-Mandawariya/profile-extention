@@ -4,11 +4,30 @@ import { getMediaBlob, deleteMediaBlob } from '../lib/media-db.js';
 const STORAGE_KEY = 'nexus_settings';
 const LEGACY_STORAGE_KEY = 'cosmic_settings';
 const JOBS_KEY = 'nexus_local_jobs';
+const AUTOPILOT_KEY = 'nexus_autopilot';
+const RECENT_TOPICS_KEY = 'nexus_recent_topics';
+
+const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
+const INLINE_BASE64_LIMIT = 4 * 1024 * 1024;
+const CHUNK_CHAR_SIZE = 2 * 1024 * 1024;
 
 const PLATFORM_URLS = {
   youtube: 'https://studio.youtube.com/',
   instagram: 'https://www.instagram.com/',
   linkedin: 'https://www.linkedin.com/feed/'
+};
+
+const DEFAULT_AUTOPILOT = {
+  enabled: false,
+  paused: false,
+  frequency: 'daily',
+  timeOfDay: '18:00',
+  dayOfWeek: 1,
+  platforms: ['linkedin'],
+  mediaKind: 'image',
+  autoSubmit: true,
+  nextRunAt: null,
+  lastRunAt: null
 };
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -21,6 +40,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   const existing = await chrome.storage.local.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
   const current = existing[STORAGE_KEY] || existing[LEGACY_STORAGE_KEY] || {};
   await chrome.storage.local.set({ [STORAGE_KEY]: { ...DEFAULT_SETTINGS, ...current } });
+  await syncAutopilotAlarm();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
@@ -29,6 +49,7 @@ chrome.runtime.onStartup.addListener(async () => {
   } catch {
     // Ignore
   }
+  await syncAutopilotAlarm();
 });
 
 async function getStoredSettings() {
@@ -52,6 +73,60 @@ async function updateJob(id, patch) {
   jobs[idx] = { ...jobs[idx], ...patch, updatedAt: new Date().toISOString() };
   await saveJobs(jobs);
   return jobs[idx];
+}
+
+async function getAutopilotConfig() {
+  const res = await chrome.storage.local.get(AUTOPILOT_KEY);
+  return { ...DEFAULT_AUTOPILOT, ...(res[AUTOPILOT_KEY] || {}) };
+}
+
+async function getRecentTopics() {
+  const res = await chrome.storage.local.get(RECENT_TOPICS_KEY);
+  return Array.isArray(res[RECENT_TOPICS_KEY]) ? res[RECENT_TOPICS_KEY] : [];
+}
+
+async function recordRecentTopic(topic) {
+  const clean = (topic || '').trim();
+  if (!clean) return;
+  const list = (await getRecentTopics()).filter((t) => t.toLowerCase() !== clean.toLowerCase());
+  list.unshift(clean);
+  await chrome.storage.local.set({ [RECENT_TOPICS_KEY]: list.slice(0, 20) });
+}
+
+function computeNextRunTimestamp(cfg) {
+  const [hhStr, mmStr] = (cfg.timeOfDay || '18:00').split(':');
+  const hh = Number(hhStr) || 18;
+  const mm = Number(mmStr) || 0;
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(hh, mm, 0, 0);
+
+  if (cfg.frequency === 'weekly') {
+    const wantedDay = Number(cfg.dayOfWeek ?? 1);
+    const diff = (wantedDay - target.getDay() + 7) % 7;
+    target.setDate(target.getDate() + diff);
+    if (target.getTime() <= Date.now() + 15000) {
+      target.setDate(target.getDate() + 7);
+    }
+  } else if (target.getTime() <= Date.now() + 15000) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.getTime();
+}
+
+async function syncAutopilotAlarm() {
+  const cfg = await getAutopilotConfig();
+  await chrome.alarms.clear('nexus-autopilot').catch(() => {});
+  if (!cfg.enabled || cfg.paused) {
+    await chrome.storage.local.set({ [AUTOPILOT_KEY]: { ...cfg, nextRunAt: null } });
+    return { ...cfg, nextRunAt: null };
+  }
+  const nextRunAt = computeNextRunTimestamp(cfg);
+  const periodInMinutes = cfg.frequency === 'weekly' ? 7 * 1440 : 1440;
+  chrome.alarms.create('nexus-autopilot', { when: nextRunAt, periodInMinutes });
+  const updated = { ...cfg, nextRunAt };
+  await chrome.storage.local.set({ [AUTOPILOT_KEY]: updated });
+  return updated;
 }
 
 async function getActiveTab() {
@@ -156,8 +231,34 @@ async function getOrOpenPlatformTab(platform) {
   return created;
 }
 
+async function ensureOffscreenDocument() {
+  if (chrome.offscreen?.hasDocument && (await chrome.offscreen.hasDocument())) {
+    return;
+  }
+  await chrome.offscreen.createDocument({
+    url: 'offscreen/generator.html',
+    reasons: ['DOM_PARSER'],
+    justification: 'Render AI graphic card PNG or animated WebM short video on Canvas.'
+  });
+}
+
+async function renderVisualViaOffscreen(jobId, mediaKind, visual, brandLabel) {
+  await ensureOffscreenDocument();
+  const res = await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'RENDER_AUTOPILOT_MEDIA',
+    payload: { jobId, mediaKind, visual, brandLabel }
+  });
+  if (!res?.ok) {
+    throw new Error(res?.error || 'Offscreen media rendering failed.');
+  }
+  return res;
+}
+
 async function dropOrAttachInMainWorld(tabId, platform, mediaPayload) {
-  if (!mediaPayload?.base64) return { ok: false, error: 'No media' };
+  if (!mediaPayload?.base64 || mediaPayload.base64.length > INLINE_BASE64_LIMIT) {
+    return { ok: false };
+  }
   const results = await chrome.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
@@ -237,6 +338,25 @@ async function dropOrAttachInMainWorld(tabId, platform, mediaPayload) {
   return results?.[0]?.result || { ok: false };
 }
 
+async function prepareMediaArgsForTab(tab, mediaPayload) {
+  if (!mediaPayload?.base64) return {};
+  if (mediaPayload.base64.length <= INLINE_BASE64_LIMIT) {
+    return { media: mediaPayload };
+  }
+  const chunkId = `chunk-${crypto.randomUUID()}`;
+  await sendToTab(tab.id, tab.url, {
+    type: 'CHUNK_MEDIA_START',
+    payload: { id: chunkId, name: mediaPayload.name, mimeType: mediaPayload.mimeType }
+  });
+  for (let i = 0; i < mediaPayload.base64.length; i += CHUNK_CHAR_SIZE) {
+    await sendToTab(tab.id, tab.url, {
+      type: 'CHUNK_MEDIA_APPEND',
+      payload: { id: chunkId, chunk: mediaPayload.base64.slice(i, i + CHUNK_CHAR_SIZE) }
+    });
+  }
+  return { mediaChunkId: chunkId };
+}
+
 async function runBrowserStepForPlatform({ platform, content, mediaPayload, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
   if (platform === 'linkedin' && mediaPayload?.base64) {
@@ -254,11 +374,13 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, auto
       });
     }
   }
+
+  const mediaArgs = await prepareMediaArgsForTab(tab, mediaPayload);
   return sendToTab(tab.id, tab.url, {
     type: 'RUN_BROWSER_AUTOMATE',
     payload: {
       content,
-      media: mediaPayload,
+      ...mediaArgs,
       autoSubmit: Boolean(autoSubmit)
     }
   });
@@ -285,32 +407,57 @@ async function executeLocalAutomationJob(jobId) {
   try {
     const settings = await getStoredSettings();
     let content = job.content || {};
+    let visual = job.visual || null;
+
     if (!content.caption || !content.title) {
+      const recentTopics = await getRecentTopics();
       const generated = await runAITask(
         'upload_pack',
         {
           platform: job.platforms?.[0] || 'youtube',
           topic: job.topic,
-          language: job.language,
-          tone: job.tone,
+          autoPickTopic: !job.topic?.trim(),
+          recentTopics,
+          language: job.language || settings.preferredLanguage,
+          tone: job.tone || settings.preferredTone,
           mediaName: job.mediaName || '',
           mediaType: job.mediaType || ''
         },
         settings
       );
+      if (generated.pickedTopic) await recordRecentTopic(generated.pickedTopic);
       content = {
         title: content.title || generated.title || '',
         caption: content.caption || generated.caption || '',
         hashtags: content.hashtags || generated.hashtags || '',
         tags: content.tags || generated.tags || ''
       };
-      await updateJob(jobId, { content });
+      visual = visual || generated.visual || null;
+      await updateJob(jobId, { content, topic: job.topic || generated.pickedTopic || '' });
+    }
+
+    // Generate AI image or short video in offscreen document if requested and no file already stored
+    let hasMediaBlob = Boolean(job.hasMediaBlob);
+    if (!hasMediaBlob && (job.mediaKind === 'image' || job.mediaKind === 'video')) {
+      const brandLabel = settings.creatorNiche || settings.contentType || 'Nexus';
+      const rendered = await renderVisualViaOffscreen(
+        jobId,
+        job.mediaKind,
+        visual || { headline: content.title, points: [content.caption?.slice(0, 50)], cta: 'Follow for more' },
+        brandLabel
+      );
+      hasMediaBlob = true;
+      await updateJob(jobId, {
+        hasMediaBlob: true,
+        mediaName: rendered.name,
+        mediaType: rendered.mimeType
+      });
     }
 
     let mediaPayload = null;
-    if (job.hasMediaBlob) {
+    if (hasMediaBlob) {
       const stored = await getMediaBlob(jobId);
-      if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
+      if (stored?.blob && stored.size <= MAX_MEDIA_BYTES) {
         mediaPayload = {
           name: stored.name,
           mimeType: stored.mimeType,
@@ -339,7 +486,7 @@ async function executeLocalAutomationJob(jobId) {
       }
     }
 
-    if (job.hasMediaBlob) {
+    if (hasMediaBlob) {
       await deleteMediaBlob(jobId).catch(() => {});
     }
 
@@ -350,11 +497,44 @@ async function executeLocalAutomationJob(jobId) {
   }
 }
 
+async function runAutopilotCycle(force = false) {
+  const cfg = await getAutopilotConfig();
+  if (!force && (!cfg.enabled || cfg.paused)) return null;
+
+  const settings = await getStoredSettings();
+  const jobId = `auto-${crypto.randomUUID()}`;
+  const job = {
+    id: jobId,
+    createdAt: new Date().toISOString(),
+    status: 'running',
+    platforms: cfg.platforms?.length ? cfg.platforms : ['linkedin'],
+    topic: '',
+    language: settings.preferredLanguage || 'English',
+    tone: settings.preferredTone || 'Engaging',
+    mediaKind: cfg.mediaKind || 'none',
+    hasMediaBlob: false,
+    autoSubmit: cfg.autoSubmit !== false,
+    isAutopilot: true,
+    content: {}
+  };
+
+  const jobs = await getJobs();
+  jobs.unshift(job);
+  await saveJobs(jobs);
+
+  const completed = await executeLocalAutomationJob(jobId);
+  const nextRunAt = cfg.enabled && !cfg.paused ? computeNextRunTimestamp(cfg) : null;
+  await chrome.storage.local.set({
+    [AUTOPILOT_KEY]: { ...cfg, lastRunAt: new Date().toISOString(), nextRunAt }
+  });
+  return completed;
+}
+
 async function getBrowserSessionSummary() {
   const platforms = {
     youtube: 'https://studio.youtube.com/*',
     instagram: 'https://www.instagram.com/*',
-    linkedin: 'https://www.linkedin.com/*'
+    linkedin: 'https://www.linkedin.com/feed/*'
   };
   const out = {};
   for (const [plat, pattern] of Object.entries(platforms)) {
@@ -369,13 +549,17 @@ async function getBrowserSessionSummary() {
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm?.name?.startsWith('nexus-job:')) {
+  if (alarm?.name === 'nexus-autopilot') {
+    runAutopilotCycle(false);
+  } else if (alarm?.name?.startsWith('nexus-job:')) {
     const jobId = alarm.name.slice('nexus-job:'.length);
     executeLocalAutomationJob(jobId);
   }
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.target === 'offscreen') return false;
+
   (async () => {
     switch (message?.type) {
       case 'GET_SETTINGS': {
@@ -391,6 +575,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         break;
       }
 
+      case 'GET_AUTOPILOT': {
+        const autopilot = await getAutopilotConfig();
+        sendResponse({ ok: true, autopilot });
+        break;
+      }
+
+      case 'SAVE_AUTOPILOT': {
+        const merged = { ...(await getAutopilotConfig()), ...(message.autopilot || {}) };
+        await chrome.storage.local.set({ [AUTOPILOT_KEY]: merged });
+        const synced = await syncAutopilotAlarm();
+        sendResponse({ ok: true, autopilot: synced });
+        break;
+      }
+
+      case 'RUN_AUTOPILOT_NOW': {
+        const job = await runAutopilotCycle(true);
+        const autopilot = await getAutopilotConfig();
+        sendResponse({ ok: true, job, autopilot });
+        break;
+      }
+
       case 'CHECK_CLOUD': {
         const settings = await getStoredSettings();
         const health = await fetchCloudHealth(settings);
@@ -400,7 +605,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       case 'RUN_AI': {
         const settings = await getStoredSettings();
-        const data = await runAITask(message.task, message.payload || {}, settings);
+        const recentTopics = await getRecentTopics();
+        const data = await runAITask(
+          message.task,
+          { ...(message.payload || {}), recentTopics },
+          settings
+        );
+        if (data?.pickedTopic) await recordRecentTopic(data.pickedTopic);
         sendResponse({ ok: true, data });
         break;
       }
@@ -454,7 +665,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         let mediaPayload = null;
         if (mediaJobId) {
           const stored = await getMediaBlob(mediaJobId);
-          if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
+          if (stored?.blob && stored.size <= MAX_MEDIA_BYTES) {
             mediaPayload = {
               name: stored.name,
               mimeType: stored.mimeType,
@@ -473,11 +684,25 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         break;
       }
 
+      case 'ATTACH_MEDIA_FILE': {
+        const tab = await getActiveTab();
+        if (!tab?.id) throw new Error('No active browser tab found.');
+        const payload = message.payload || {};
+        if (payload.base64 && payload.base64.length > INLINE_BASE64_LIMIT) {
+          const args = await prepareMediaArgsForTab(tab, payload);
+          const result = await sendToTab(tab.id, tab.url, { type: 'ATTACH_MEDIA_FILE', payload: args });
+          sendResponse(result);
+        } else {
+          const result = await sendToTab(tab.id, tab.url, message);
+          sendResponse(result);
+        }
+        break;
+      }
+
       case 'SCAN_PAGE':
       case 'AUTOFILL_UPLOAD':
       case 'FILL_REPLY':
-      case 'FILL_BIO':
-      case 'ATTACH_MEDIA_FILE': {
+      case 'FILL_BIO': {
         const result = await sendToActiveTab(message);
         sendResponse(result);
         break;

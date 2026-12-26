@@ -1,8 +1,12 @@
 import { saveMediaBlob } from '../lib/media-db.js';
+import { renderGraphicPng, renderShortVideoWebm } from '../lib/media-generator.js';
+
+const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 
 const state = {
   pageData: null,
   settings: null,
+  autopilot: null,
   selectedFile: null,
   selectedMediaUrl: null,
   opMode: 'manual',
@@ -64,17 +68,75 @@ function switchTab(tabName) {
   }
 }
 
+function syncAutomateUi() {
+  const isAuto = state.opMode === 'automate';
+  $('manualPlatformWrap').classList.toggle('hidden', isAuto);
+  $('autoPlatformsWrap').classList.toggle('hidden', !isAuto);
+  $('autoTopicModeWrap').classList.toggle('hidden', !isAuto);
+  $('autoOptionsWrap').classList.toggle('hidden', !isAuto);
+  $('manualActionRow').classList.toggle('hidden', isAuto);
+  $('automateActionRow').classList.toggle('hidden', !isAuto);
+
+  const topicMode = $('autoTopicMode').value;
+  $('topicFieldWrap').classList.toggle('hidden', isAuto && topicMode === 'auto');
+
+  const schedType = $('autoScheduleType').value;
+  $('autoOnceWrap').classList.toggle('hidden', !isAuto || schedType !== 'once');
+  $('autoRecurringWrap').classList.toggle('hidden', !isAuto || (schedType !== 'daily' && schedType !== 'weekly'));
+  $('autoWeekdayWrap').classList.toggle('hidden', !isAuto || schedType !== 'weekly');
+
+  const mediaChoice = $('autoMediaKind').value;
+  const showFilePicker = !isAuto || mediaChoice === 'selected';
+  $('manualMediaWrap').classList.toggle('hidden', !showFilePicker);
+
+  if (!isAuto) {
+    $('runAutomateBtn').textContent = 'Run / Start Autopilot';
+  } else if (schedType === 'now') {
+    $('runAutomateBtn').textContent = 'Run Now Across Platforms';
+  } else if (schedType === 'once') {
+    $('runAutomateBtn').textContent = 'Schedule One-Time Post';
+  } else {
+    $('runAutomateBtn').textContent = `Save & Start ${schedType === 'weekly' ? 'Weekly' : 'Daily'} Autopilot`;
+  }
+}
+
 function setOpMode(mode) {
   state.opMode = mode;
   document.querySelectorAll('.mode-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.opMode === mode);
   });
-  const isAuto = mode === 'automate';
-  $('manualPlatformWrap').classList.toggle('hidden', isAuto);
-  $('autoPlatformsWrap').classList.toggle('hidden', !isAuto);
-  $('scheduleFieldWrap').style.display = isAuto ? 'flex' : 'none';
-  $('manualActionRow').classList.toggle('hidden', isAuto);
-  $('automateActionRow').classList.toggle('hidden', !isAuto);
+  syncAutomateUi();
+}
+
+function renderSetupSummary() {
+  const s = state.settings || {};
+  const bar = $('setupSummaryBar');
+  const txt = $('setupSummaryText');
+  if (s.creatorNiche || s.contentPillars) {
+    bar.classList.remove('hidden');
+    txt.textContent = `Setup: ${s.contentType || 'General'} • ${s.creatorNiche || s.contentPillars}`;
+  } else {
+    bar.classList.remove('hidden');
+    txt.textContent = 'Tip: Set your Content Type & Niche in Setup & API for smart auto-topics.';
+  }
+}
+
+function renderAutopilotCard() {
+  const ap = state.autopilot;
+  const card = $('autopilotStatusCard');
+  if (!ap?.enabled) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  const freqLabel = ap.frequency === 'weekly' ? 'Weekly' : 'Daily';
+  $('autopilotHeadline').textContent = ap.paused
+    ? `${freqLabel} Autopilot (Paused)`
+    : `${freqLabel} Autopilot Active`;
+  $('autopilotPauseBtn').textContent = ap.paused ? 'Resume' : 'Pause';
+  $('autopilotNextRun').textContent = ap.paused
+    ? 'Paused — click Resume to re-enable'
+    : `Next: ${ap.nextRunAt ? new Date(ap.nextRunAt).toLocaleString() : ap.timeOfDay} • ${(ap.platforms || []).join(', ')} • ${ap.mediaKind || 'text'}`;
 }
 
 async function refreshStatusBadge() {
@@ -205,14 +267,58 @@ function handleMediaSelect(file) {
   $('mediaPreviewBox').classList.remove('hidden');
 }
 
+async function generateAiMediaPreview(kind) {
+  const btn = kind === 'video' ? $('genAiVideoBtn') : $('genAiImageBtn');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = kind === 'video' ? 'Rendering video...' : 'Rendering PNG...';
+
+  try {
+    const res = await sendBg({
+      type: 'RUN_AI',
+      task: 'upload_pack',
+      payload: {
+        platform: $('uploadPlatform').value,
+        language: $('uploadLanguage').value,
+        tone: $('uploadTone').value,
+        topic: $('uploadTopic').value,
+        autoPickTopic: !$('uploadTopic').value.trim()
+      }
+    });
+    const d = res.data || {};
+    if (d.pickedTopic && !$('uploadTopic').value.trim()) {
+      $('uploadTopic').value = d.pickedTopic;
+    }
+    const visual = d.visual || {
+      theme: 'indigo',
+      badge: state.settings?.contentType || 'NEXUS',
+      headline: d.title || $('uploadTopic').value || 'Creator Insight',
+      points: [d.caption?.slice(0, 60) || 'Actionable breakdown'],
+      cta: 'Follow for more!'
+    };
+    const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+    const file =
+      kind === 'video'
+        ? await renderShortVideoWebm(visual, brandLabel)
+        : await renderGraphicPng(visual, brandLabel);
+
+    handleMediaSelect(file);
+    showBanner(`Generated ${file.name} (${formatBytes(file.size)})`);
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
 async function attachSelectedFileToPage() {
   const file = state.selectedFile;
   if (!file) return;
 
-  const MAX_BRIDGE_BYTES = 30 * 1024 * 1024;
-  if (file.size > MAX_BRIDGE_BYTES) {
+  if (file.size > MAX_MEDIA_BYTES) {
     showBanner(
-      `File is ${formatBytes(file.size)}. For videos over 30 MB, drag/select it directly in the site's upload box.`,
+      `File is ${formatBytes(file.size)} (>100 MB). Drop very large videos directly into the site's upload box.`,
       'error'
     );
     return;
@@ -250,7 +356,7 @@ async function generateUploadPack() {
     let oversizedMedia = false;
 
     if (file) {
-      if (file.size <= 30 * 1024 * 1024) {
+      if (file.size <= MAX_MEDIA_BYTES) {
         mediaJobId = `manual-${crypto.randomUUID()}`;
         await saveMediaBlob(mediaJobId, file);
       } else {
@@ -266,6 +372,7 @@ async function generateUploadPack() {
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
         topic: $('uploadTopic').value,
+        autoPickTopic: !$('uploadTopic').value.trim(),
         mediaName: file?.name || '',
         mediaType: file?.type || '',
         mediaSize: file ? formatBytes(file.size) : '',
@@ -301,7 +408,7 @@ async function generateUploadPack() {
 
     showBanner(
       oversizedMedia
-        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
+        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>100 MB) into the site's upload box.`
         : runRes.status === 'auto_posted'
           ? `${platform}: Auto-posted (${notes}) (refreshed)`
           : `${platform}: ${notes} — review & click Publish (refreshed)`,
@@ -330,20 +437,61 @@ function resetComposerAfterRun() {
 async function runCompleteAutomate() {
   const platforms = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   if (!platforms.length) {
-    showBanner('Select at least one target tab in your browser.', 'error');
+    showBanner('Select at least one target platform.', 'error');
     return;
   }
 
+  const schedType = $('autoScheduleType').value;
+  const topicMode = $('autoTopicMode').value;
+  const mediaChoice = $('autoMediaKind').value;
+  const autoSubmit = $('autoSubmitToggle').checked;
+
   const btn = $('runAutomateBtn');
-  setLoading(btn, true, 'Running in Chrome...');
+
+  // 1. Recurring Daily / Weekly Autopilot setup
+  if (schedType === 'daily' || schedType === 'weekly') {
+    setLoading(btn, true, 'Saving Autopilot...');
+    try {
+      const res = await sendBg({
+        type: 'SAVE_AUTOPILOT',
+        autopilot: {
+          enabled: true,
+          paused: false,
+          frequency: schedType,
+          timeOfDay: $('autoTimeOfDay').value || '18:00',
+          dayOfWeek: Number($('autoWeekday').value || 1),
+          platforms,
+          mediaKind: mediaChoice === 'selected' ? 'image' : mediaChoice,
+          autoSubmit
+        }
+      });
+      state.autopilot = res.autopilot;
+      renderAutopilotCard();
+      await refreshQueueTab();
+      showBanner(
+        `${schedType === 'weekly' ? 'Weekly' : 'Daily'} Autopilot active! Next post: ${new Date(res.autopilot.nextRunAt).toLocaleString()}`,
+        'success',
+        true
+      );
+    } catch (err) {
+      showBanner(err.message, 'error');
+    } finally {
+      setLoading(btn, false);
+    }
+    return;
+  }
+
+  // 2. Immediate or One-Time Scheduled Complete Automate run
+  setLoading(btn, true, schedType === 'once' ? 'Scheduling...' : 'Running Autopilot...');
   try {
     const jobId = crypto.randomUUID();
-    const file = state.selectedFile;
+    const customTopic = topicMode === 'custom' ? $('uploadTopic').value.trim() : '';
+    const file = mediaChoice === 'selected' ? state.selectedFile : null;
     let hasMediaBlob = false;
     let oversizedMedia = false;
 
     if (file) {
-      if (file.size <= 30 * 1024 * 1024) {
+      if (file.size <= MAX_MEDIA_BYTES) {
         await saveMediaBlob(jobId, file);
         hasMediaBlob = true;
       } else {
@@ -351,11 +499,14 @@ async function runCompleteAutomate() {
       }
     }
 
-    const scheduledVal = $('autoScheduleAt').value;
+    const scheduledVal = schedType === 'once' ? $('autoScheduleAt').value : '';
     const scheduledAt = scheduledVal ? new Date(scheduledVal).toISOString() : null;
     const isScheduled = Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now() + 5000);
 
     let content = { title: '', caption: '', hashtags: '', tags: '' };
+    let visual = null;
+    let pickedTopic = customTopic;
+
     if (!isScheduled) {
       const aiRes = await sendBg({
         type: 'RUN_AI',
@@ -364,22 +515,33 @@ async function runCompleteAutomate() {
           platform: platforms[0] || 'youtube',
           language: $('uploadLanguage').value,
           tone: $('uploadTone').value,
-          topic: $('uploadTopic').value,
+          topic: customTopic,
+          autoPickTopic: !customTopic,
           mediaName: file?.name || '',
           mediaType: file?.type || '',
-          mediaSize: file ? formatBytes(file.size) : '',
-          pageSummary: state.pageData
-            ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
-            : {}
+          mediaSize: file ? formatBytes(file.size) : ''
         }
       });
       const d = aiRes.data || {};
+      pickedTopic = customTopic || d.pickedTopic || '';
+      visual = d.visual || null;
       content = {
         title: d.title || '',
         caption: d.caption || '',
         hashtags: d.hashtags || '',
         tags: d.tags || ''
       };
+
+      // Render AI PNG or short WebM video right in Side Panel when requested
+      if (!hasMediaBlob && (mediaChoice === 'image' || mediaChoice === 'video')) {
+        const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+        const renderedFile =
+          mediaChoice === 'video'
+            ? await renderShortVideoWebm(visual || { headline: content.title }, brandLabel)
+            : await renderGraphicPng(visual || { headline: content.title }, brandLabel);
+        await saveMediaBlob(jobId, renderedFile);
+        hasMediaBlob = true;
+      }
     }
 
     const res = await sendBg({
@@ -390,13 +552,15 @@ async function runCompleteAutomate() {
         status: isScheduled ? 'scheduled' : 'running',
         scheduledAt,
         platforms,
-        topic: $('uploadTopic').value,
+        topic: pickedTopic,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
+        mediaKind: mediaChoice === 'selected' ? 'none' : mediaChoice,
         mediaName: file?.name || '',
         mediaType: file?.type || '',
         hasMediaBlob,
-        autoSubmit: $('autoSubmitToggle').checked,
+        autoSubmit,
+        visual,
         content
       }
     });
@@ -405,7 +569,6 @@ async function runCompleteAutomate() {
     const summaryNotes = Object.entries(job.results || {})
       .map(([p, r]) => `${p}: ${r.notes?.join(', ') || r.status || r.error || 'done'}`)
       .join(' | ');
-    const mediaLabel = file?.name || '';
 
     resetComposerAfterRun();
     await scanActivePage(true);
@@ -415,7 +578,7 @@ async function runCompleteAutomate() {
       isScheduled
         ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
         : oversizedMedia
-          ? `Opened dialog (${summaryNotes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
+          ? `Opened dialog (${summaryNotes}). Drop "${file.name}" (>100 MB) into the upload box.`
           : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
       job.status === 'failed' ? 'error' : 'success',
       true
@@ -625,10 +788,26 @@ async function refreshQueueTab() {
   }
 }
 
-async function loadSettings() {
-  const res = await sendBg({ type: 'GET_SETTINGS' });
-  const s = res.settings;
+async function loadSettingsAndAutopilot() {
+  const [setRes, apRes] = await Promise.all([
+    sendBg({ type: 'GET_SETTINGS' }),
+    sendBg({ type: 'GET_AUTOPILOT' })
+  ]);
+  const s = setRes.settings;
   state.settings = s;
+  state.autopilot = apRes.autopilot;
+
+  $('setContentType').value = s.contentType || 'Educational / Tips';
+  $('setPrefLang').value = s.preferredLanguage || 'English';
+  $('setPrefTone').value = s.preferredTone || 'Engaging';
+  $('setNiche').value = s.creatorNiche || '';
+  $('setAudience').value = s.targetAudience || '';
+  $('setPillars').value = s.contentPillars || '';
+  $('setBrandVoice').value = s.brandVoice || '';
+
+  $('uploadLanguage').value = s.preferredLanguage || 'English';
+  $('uploadTone').value = s.preferredTone || 'Engaging';
+
   $('setAiProvider').value = s.aiProvider || 'gemini';
   $('setAiApiKey').value = s.aiApiKey || '';
   $('quickGeminiKeyInput').value = s.aiApiKey || '';
@@ -636,8 +815,9 @@ async function loadSettings() {
   $('setBackendUrl').value = s.backendUrl || 'http://localhost:8787';
   $('setAccessToken').value = s.accessToken || '';
   $('setOfflineDemo').checked = s.offlineDemoFallback !== false;
-  $('setNiche').value = s.creatorNiche || '';
-  $('setBrandVoice').value = s.brandVoice || '';
+
+  renderSetupSummary();
+  renderAutopilotCard();
   await refreshStatusBadge();
 }
 
@@ -647,18 +827,24 @@ function autoSaveSettings(checkAfter = false) {
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(async () => {
     const next = {
+      contentType: $('setContentType').value,
+      preferredLanguage: $('setPrefLang').value,
+      preferredTone: $('setPrefTone').value,
+      creatorNiche: $('setNiche').value.trim(),
+      targetAudience: $('setAudience').value.trim(),
+      contentPillars: $('setPillars').value.trim(),
+      brandVoice: $('setBrandVoice').value.trim(),
       aiProvider: $('setAiProvider').value,
       aiApiKey: $('setAiApiKey').value.trim(),
       aiModel: $('setAiModel').value.trim(),
       backendUrl: $('setBackendUrl').value.trim().replace(/\/+$/, '') || 'http://localhost:8787',
       accessToken: $('setAccessToken').value.trim(),
-      offlineDemoFallback: $('setOfflineDemo').checked,
-      creatorNiche: $('setNiche').value.trim(),
-      brandVoice: $('setBrandVoice').value.trim()
+      offlineDemoFallback: $('setOfflineDemo').checked
     };
     const res = await sendBg({ type: 'SAVE_SETTINGS', settings: next });
     state.settings = res.settings;
     $('settingsSaveBadge').textContent = 'Auto-saved ✓';
+    renderSetupSummary();
     if (checkAfter) await refreshStatusBadge();
   }, 250);
 }
@@ -689,12 +875,52 @@ function wireEvents() {
     const isSettingsOpen = $('tab-settings').classList.contains('active');
     switchTab(isSettingsOpen ? state.lastActiveTab : 'settings');
   });
+  $('editSetupBtn').addEventListener('click', () => switchTab('settings'));
   $('closeSettingsBtn').addEventListener('click', () => switchTab(state.lastActiveTab));
 
-  ['setAiProvider', 'setOfflineDemo'].forEach((id) => {
+  ['autoTopicMode', 'autoMediaKind', 'autoScheduleType'].forEach((id) => {
+    $(id).addEventListener('change', syncAutomateUi);
+  });
+
+  $('autopilotRunNowBtn').addEventListener('click', async () => {
+    const btn = $('autopilotRunNowBtn');
+    setLoading(btn, true, 'Running...');
+    try {
+      const res = await sendBg({ type: 'RUN_AUTOPILOT_NOW' });
+      state.autopilot = res.autopilot;
+      renderAutopilotCard();
+      await refreshQueueTab();
+      showBanner(`Autopilot ran: ${res.job?.status || 'done'}`, 'success', true);
+    } catch (err) {
+      showBanner(err.message, 'error');
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $('autopilotPauseBtn').addEventListener('click', async () => {
+    const res = await sendBg({
+      type: 'SAVE_AUTOPILOT',
+      autopilot: { paused: !state.autopilot?.paused }
+    });
+    state.autopilot = res.autopilot;
+    renderAutopilotCard();
+  });
+
+  $('autopilotStopBtn').addEventListener('click', async () => {
+    const res = await sendBg({
+      type: 'SAVE_AUTOPILOT',
+      autopilot: { enabled: false, paused: false }
+    });
+    state.autopilot = res.autopilot;
+    renderAutopilotCard();
+    showBanner('Autopilot stopped.');
+  });
+
+  ['setAiProvider', 'setOfflineDemo', 'setContentType', 'setPrefLang', 'setPrefTone'].forEach((id) => {
     $(id).addEventListener('change', () => autoSaveSettings(true));
   });
-  ['setAiApiKey', 'setAiModel', 'setNiche', 'setBrandVoice', 'setAccessToken'].forEach((id) => {
+  ['setAiApiKey', 'setAiModel', 'setNiche', 'setAudience', 'setPillars', 'setBrandVoice', 'setAccessToken'].forEach((id) => {
     $(id).addEventListener('input', () => autoSaveSettings(id === 'setAiApiKey' || id === 'setAccessToken'));
   });
   $('setBackendUrl').addEventListener('input', () => autoSaveSettings(false));
@@ -734,6 +960,9 @@ function wireEvents() {
   $('clearMediaBtn').addEventListener('click', clearMedia);
   $('attachToPageBtn').addEventListener('click', attachSelectedFileToPage);
 
+  $('genAiImageBtn').addEventListener('click', () => generateAiMediaPreview('image'));
+  $('genAiVideoBtn').addEventListener('click', () => generateAiMediaPreview('video'));
+
   $('generateUploadBtn').addEventListener('click', generateUploadPack);
   $('runAutomateBtn').addEventListener('click', runCompleteAutomate);
 
@@ -750,6 +979,7 @@ function wireEvents() {
 
 (async function init() {
   wireEvents();
-  await loadSettings();
+  syncAutomateUi();
+  await loadSettingsAndAutopilot();
   await scanActivePage(true);
 })();
