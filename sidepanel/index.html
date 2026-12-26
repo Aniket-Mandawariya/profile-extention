@@ -92,7 +92,25 @@
         </div>
 
         <div class="field">
-          <label for="uploadTopic">What is your post or update about?</label>
+          <label>Video or Image</label>
+          <label class="dropzone" for="mediaFileInput" id="mediaDropzone">
+            <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
+            <span id="mediaPlaceholder">Choose video or image to preview &amp; attach in Chrome</span>
+          </label>
+          <div id="mediaPreviewBox" class="media-preview hidden">
+            <div id="mediaPreviewContainer"></div>
+            <div class="media-meta">
+              <span id="mediaMetaText"></span>
+              <div class="media-actions">
+                <button id="attachToPageBtn" class="btn btn-xs btn-secondary">Attach to Page</button>
+                <button id="clearMediaBtn" class="btn btn-xs btn-ghost">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="uploadTopic">What is your video or post about?</label>
           <textarea id="uploadTopic" rows="3" placeholder="e.g., 5 AI workflow hacks for creators, or launching our new site..."></textarea>
         </div>
 
