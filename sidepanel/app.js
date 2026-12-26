@@ -1,10 +1,6 @@
-import { saveMediaBlob } from '../lib/media-db.js';
-
 const state = {
   pageData: null,
   settings: null,
-  selectedFile: null,
-  selectedMediaUrl: null,
   opMode: 'manual',
   lastActiveTab: 'upload'
 };
@@ -163,100 +159,11 @@ async function copyText(text) {
   showBanner('Copied to clipboard.');
 }
 
-function formatBytes(bytes) {
-  if (!bytes) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  return `${(bytes / 1024 ** i).toFixed(i > 1 ? 1 : 0)} ${units[i]}`;
-}
-
-function clearMedia() {
-  if (state.selectedMediaUrl) URL.revokeObjectURL(state.selectedMediaUrl);
-  state.selectedFile = null;
-  state.selectedMediaUrl = null;
-  $('mediaFileInput').value = '';
-  $('mediaPreviewContainer').innerHTML = '';
-  $('mediaPreviewBox').classList.add('hidden');
-  $('mediaDropzone').classList.remove('hidden');
-}
-
-function handleMediaSelect(file) {
-  if (!file) return;
-  clearMedia();
-  state.selectedFile = file;
-  state.selectedMediaUrl = URL.createObjectURL(file);
-
-  const container = $('mediaPreviewContainer');
-  if (file.type.startsWith('video/')) {
-    const video = document.createElement('video');
-    video.src = state.selectedMediaUrl;
-    video.controls = true;
-    video.muted = true;
-    container.appendChild(video);
-  } else {
-    const img = document.createElement('img');
-    img.src = state.selectedMediaUrl;
-    img.alt = file.name;
-    container.appendChild(img);
-  }
-
-  $('mediaMetaText').textContent = `${file.name} (${formatBytes(file.size)})`;
-  $('mediaDropzone').classList.add('hidden');
-  $('mediaPreviewBox').classList.remove('hidden');
-}
-
-async function attachSelectedFileToPage() {
-  const file = state.selectedFile;
-  if (!file) return;
-
-  const MAX_BRIDGE_BYTES = 30 * 1024 * 1024;
-  if (file.size > MAX_BRIDGE_BYTES) {
-    showBanner(
-      `File is ${formatBytes(file.size)}. For videos over 30 MB, drag/select it directly in the site's upload box, then click Autofill on Page.`,
-      'error'
-    );
-    return;
-  }
-
-  const btn = $('attachToPageBtn');
-  setLoading(btn, true, 'Attaching...');
-  try {
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
-      reader.onerror = () => reject(new Error('Could not read selected file.'));
-      reader.readAsDataURL(file);
-    });
-
-    await sendBg({
-      type: 'ATTACH_MEDIA_FILE',
-      payload: { name: file.name, mimeType: file.type, base64 }
-    });
-    showBanner(`Attached "${file.name}" to the page.`);
-  } catch (err) {
-    showBanner(err.message, 'error');
-  } finally {
-    setLoading(btn, false);
-  }
-}
-
 async function generateUploadPack() {
   const btn = $('generateUploadBtn');
   setLoading(btn, true, 'Running...');
   try {
     const platform = $('uploadPlatform').value;
-    const file = state.selectedFile;
-    let mediaJobId = '';
-    let oversizedMedia = false;
-
-    if (file) {
-      if (file.size <= 30 * 1024 * 1024) {
-        mediaJobId = `manual-${crypto.randomUUID()}`;
-        await saveMediaBlob(mediaJobId, file);
-      } else {
-        oversizedMedia = true;
-      }
-    }
 
     const aiRes = await sendBg({
       type: 'RUN_AI',
@@ -266,9 +173,6 @@ async function generateUploadPack() {
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
         topic: $('uploadTopic').value,
-        mediaName: file?.name || '',
-        mediaType: file?.type || '',
-        mediaSize: file ? formatBytes(file.size) : '',
         pageSummary: state.pageData
           ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
           : {}
@@ -287,24 +191,20 @@ async function generateUploadPack() {
       type: 'RUN_MANUAL_IN_BROWSER',
       payload: {
         platform,
-        mediaJobId,
         autoSubmit: $('autoSubmitToggle').checked,
         content
       }
     });
 
     const notes = runRes.notes?.join(', ') || runRes.status || 'done';
-    const mediaLabel = file?.name || '';
 
     resetComposerAfterRun();
     await scanActivePage(true);
 
     showBanner(
-      oversizedMedia
-        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
-        : runRes.status === 'auto_posted'
-          ? `${platform}: Auto-posted (${notes}) (refreshed)`
-          : `${platform}: ${notes} — review & click Publish (refreshed)`,
+      runRes.status === 'auto_posted'
+        ? `${platform}: Auto-posted (${notes}) (refreshed)`
+        : `${platform}: ${notes} — review & click Publish (refreshed)`,
       'success',
       true
     );
@@ -318,7 +218,6 @@ async function generateUploadPack() {
 function resetComposerAfterRun() {
   $('uploadTopic').value = '';
   $('autoScheduleAt').value = '';
-  clearMedia();
   $('uploadResult').classList.add('hidden');
   $('outTitle').value = '';
   $('outCaption').value = '';
@@ -338,24 +237,10 @@ async function runCompleteAutomate() {
   setLoading(btn, true, 'Running in Chrome...');
   try {
     const jobId = crypto.randomUUID();
-    const file = state.selectedFile;
-    let hasMediaBlob = false;
-    let oversizedMedia = false;
-
-    if (file) {
-      if (file.size <= 30 * 1024 * 1024) {
-        await saveMediaBlob(jobId, file);
-        hasMediaBlob = true;
-      } else {
-        oversizedMedia = true;
-      }
-    }
-
     const scheduledVal = $('autoScheduleAt').value;
     const scheduledAt = scheduledVal ? new Date(scheduledVal).toISOString() : null;
     const isScheduled = Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now() + 5000);
 
-    // Pre-generate metadata right away if immediate, or on alarm trigger if scheduled
     let content = { title: '', caption: '', hashtags: '', tags: '' };
     if (!isScheduled) {
       const aiRes = await sendBg({
@@ -366,9 +251,6 @@ async function runCompleteAutomate() {
           language: $('uploadLanguage').value,
           tone: $('uploadTone').value,
           topic: $('uploadTopic').value,
-          mediaName: file?.name || '',
-          mediaType: file?.type || '',
-          mediaSize: file ? formatBytes(file.size) : '',
           pageSummary: state.pageData
             ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
             : {}
@@ -381,11 +263,6 @@ async function runCompleteAutomate() {
         hashtags: d.hashtags || '',
         tags: d.tags || ''
       };
-      $('outTitle').value = content.title;
-      $('outCaption').value = content.caption;
-      $('outHashtags').value = content.hashtags;
-      $('outTags').value = content.tags;
-      $('uploadResult').classList.remove('hidden');
     }
 
     const res = await sendBg({
@@ -399,9 +276,6 @@ async function runCompleteAutomate() {
         topic: $('uploadTopic').value,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
-        mediaName: file?.name || '',
-        mediaType: file?.type || '',
-        hasMediaBlob,
         autoSubmit: $('autoSubmitToggle').checked,
         content
       }
@@ -411,9 +285,7 @@ async function runCompleteAutomate() {
     const summaryNotes = Object.entries(job.results || {})
       .map(([p, r]) => `${p}: ${r.notes?.join(', ') || r.status || r.error || 'done'}`)
       .join(' | ');
-    const mediaLabel = file?.name || '';
 
-    // Auto-refresh extension state after run so it's clean and ready for the next upload
     resetComposerAfterRun();
     await scanActivePage(true);
     await refreshQueueTab();
@@ -421,9 +293,7 @@ async function runCompleteAutomate() {
     showBanner(
       isScheduled
         ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
-        : oversizedMedia
-          ? `Opened dialog (${summaryNotes}). Drop "${mediaLabel}" (>30 MB) into the site's upload box.`
-          : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
+        : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
       job.status === 'failed' ? 'error' : 'success',
       true
     );
@@ -730,16 +600,6 @@ function wireEvents() {
   $('scanBtn').addEventListener('click', () => scanActivePage(false));
   $('rescanBtn2').addEventListener('click', () => scanActivePage(false));
   $('refreshQueueBtn').addEventListener('click', refreshQueueTab);
-
-  $('mediaFileInput').addEventListener('change', (e) => handleMediaSelect(e.target.files?.[0]));
-  $('mediaDropzone').addEventListener('dragover', (e) => e.preventDefault());
-  $('mediaDropzone').addEventListener('drop', (e) => {
-    e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handleMediaSelect(file);
-  });
-  $('clearMediaBtn').addEventListener('click', clearMedia);
-  $('attachToPageBtn').addEventListener('click', attachSelectedFileToPage);
 
   $('generateUploadBtn').addEventListener('click', generateUploadPack);
   $('runAutomateBtn').addEventListener('click', runCompleteAutomate);

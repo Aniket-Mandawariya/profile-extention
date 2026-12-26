@@ -1,5 +1,4 @@
 import { DEFAULT_SETTINGS, fetchCloudHealth, runAITask } from '../lib/ai-client.js';
-import { getMediaBlob, deleteMediaBlob } from '../lib/media-db.js';
 
 const STORAGE_KEY = 'nexus_settings';
 const LEGACY_STORAGE_KEY = 'cosmic_settings';
@@ -156,126 +155,15 @@ async function getOrOpenPlatformTab(platform) {
   return created;
 }
 
-async function dropOrAttachInMainWorld(tabId, platform, mediaPayload) {
-  if (!mediaPayload?.base64) return { ok: false, error: 'No media' };
-  const results = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: 'MAIN',
-    args: [platform, mediaPayload],
-    func: async (plat, media) => {
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const binary = atob(media.base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-      const file = new File([bytes], media.name || 'nexus-upload', {
-        type: media.mimeType || 'application/octet-stream'
-      });
-
-      const queryAllDeep = (selector, root = document) => {
-        const out = [];
-        try { out.push(...root.querySelectorAll(selector)); } catch { return out; }
-        const walk = (n) => {
-          for (const el of n.querySelectorAll('*')) {
-            if (el.shadowRoot) {
-              try { out.push(...el.shadowRoot.querySelectorAll(selector)); } catch {}
-              walk(el.shadowRoot);
-            }
-          }
-        };
-        walk(root);
-        return out;
-      };
-
-      const fireDrop = (target) => {
-        if (!target) return false;
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        for (const type of ['dragenter', 'dragover', 'drop']) {
-          target.dispatchEvent(new DragEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-            dataTransfer: dt
-          }));
-        }
-        return true;
-      };
-
-      const attachInput = (input) => {
-        if (!input) return false;
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        input.files = dt.files;
-        input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        return true;
-      };
-
-      if (plat === 'linkedin') {
-        // 1. Try existing file input inside dialog / #interop-outlet
-        for (const host of queryAllDeep('div[role="dialog"], #interop-outlet, .media-editor__file-input')) {
-          const roots = [host, host.shadowRoot].filter(Boolean);
-          for (const r of roots) {
-            const inputs = queryAllDeep('input[type="file"]', r);
-            if (inputs.length > 0 && attachInput(inputs[inputs.length - 1])) {
-              return { ok: true, method: 'main_input' };
-            }
-          }
-        }
-        // 2. Try MAIN-world DragEvent drop directly onto LinkedIn's editor/dialog
-        const editor =
-          queryAllDeep('div[role="dialog"] div.ql-editor')[0] ||
-          queryAllDeep('div[role="dialog"] div[role="textbox"]')[0] ||
-          queryAllDeep('div[role="dialog"]')[0];
-        if (editor && fireDrop(editor)) {
-          await sleep(1000);
-          const preview = queryAllDeep('div[role="dialog"] img, div[role="dialog"] video, div[role="dialog"] .share-creation-state__preview')[0];
-          if (preview) return { ok: true, method: 'main_drop' };
-        }
-      }
-      return { ok: false };
-    }
-  });
-  return results?.[0]?.result || { ok: false };
-}
-
-async function runBrowserStepForPlatform({ platform, content, mediaPayload, autoSubmit }) {
+async function runBrowserStepForPlatform({ platform, content, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
-  // First ensure dialog is open, then run MAIN-world attach fallback if needed inside RUN_BROWSER_AUTOMATE
-  if (platform === 'linkedin' && mediaPayload?.base64) {
-    await sendToTab(tab.id, tab.url, { type: 'ENSURE_LINKEDIN_DIALOG' }).catch(() => {});
-    const mainRes = await dropOrAttachInMainWorld(tab.id, 'linkedin', mediaPayload).catch(() => ({ ok: false }));
-    if (mainRes?.ok) {
-      return sendToTab(tab.id, tab.url, {
-        type: 'RUN_BROWSER_AUTOMATE',
-        payload: {
-          content,
-          media: null, // already attached in MAIN world!
-          mediaAlreadyAttachedName: mediaPayload.name,
-          autoSubmit: Boolean(autoSubmit)
-        }
-      });
-    }
-  }
   return sendToTab(tab.id, tab.url, {
     type: 'RUN_BROWSER_AUTOMATE',
     payload: {
       content,
-      media: mediaPayload,
       autoSubmit: Boolean(autoSubmit)
     }
   });
-}
-
-async function blobToBase64(blob) {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
 }
 
 async function executeLocalAutomationJob(jobId) {
@@ -295,9 +183,7 @@ async function executeLocalAutomationJob(jobId) {
           platform: job.platforms?.[0] || 'youtube',
           topic: job.topic,
           language: job.language,
-          tone: job.tone,
-          mediaName: job.mediaName || '',
-          mediaType: job.mediaType || ''
+          tone: job.tone
         },
         settings
       );
@@ -310,18 +196,6 @@ async function executeLocalAutomationJob(jobId) {
       await updateJob(jobId, { content });
     }
 
-    let mediaPayload = null;
-    if (job.hasMediaBlob) {
-      const stored = await getMediaBlob(jobId);
-      if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
-        mediaPayload = {
-          name: stored.name,
-          mimeType: stored.mimeType,
-          base64: await blobToBase64(stored.blob)
-        };
-      }
-    }
-
     const results = {};
     let anyAutoPosted = false;
     let anyFilled = false;
@@ -331,7 +205,6 @@ async function executeLocalAutomationJob(jobId) {
         const res = await runBrowserStepForPlatform({
           platform,
           content,
-          mediaPayload,
           autoSubmit: Boolean(job.autoSubmit)
         });
         results[platform] = res;
@@ -340,10 +213,6 @@ async function executeLocalAutomationJob(jobId) {
       } catch (err) {
         results[platform] = { ok: false, error: err?.message || String(err) };
       }
-    }
-
-    if (job.hasMediaBlob) {
-      await deleteMediaBlob(jobId).catch(() => {});
     }
 
     const finalStatus = anyAutoPosted ? 'auto_posted' : anyFilled ? 'autofilled' : 'failed';
@@ -445,7 +314,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       case 'DELETE_LOCAL_JOB': {
         const id = message.id;
         chrome.alarms.clear(`nexus-job:${id}`).catch?.(() => {});
-        await deleteMediaBlob(id).catch(() => {});
         const jobs = (await getJobs()).filter((j) => j.id !== id);
         await saveJobs(jobs);
         sendResponse({ ok: true });
@@ -453,23 +321,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
 
       case 'RUN_MANUAL_IN_BROWSER': {
-        const { platform, content, mediaJobId, autoSubmit } = message.payload || {};
-        let mediaPayload = null;
-        if (mediaJobId) {
-          const stored = await getMediaBlob(mediaJobId);
-          if (stored?.blob && stored.size <= 30 * 1024 * 1024) {
-            mediaPayload = {
-              name: stored.name,
-              mimeType: stored.mimeType,
-              base64: await blobToBase64(stored.blob)
-            };
-          }
-          await deleteMediaBlob(mediaJobId).catch(() => {});
-        }
+        const { platform, content, autoSubmit } = message.payload || {};
         const result = await runBrowserStepForPlatform({
           platform: platform || 'web',
           content: content || {},
-          mediaPayload,
           autoSubmit: Boolean(autoSubmit)
         });
         sendResponse(result);
