@@ -30,7 +30,7 @@ function showBanner(msg, type = 'success', sticky = false) {
   if (!sticky && type !== 'error') {
     showBanner._timer = setTimeout(() => {
       banner.className = 'status-banner hidden';
-    }, 6500);
+    }, 6000);
   }
 }
 
@@ -62,8 +62,8 @@ function switchTab(tabName) {
   if (tabName !== 'settings') {
     state.lastActiveTab = tabName;
   }
-  if (tabName === 'queue') {
-    refreshQueueTab();
+  if (tabName === 'profile' || tabName === 'replies') {
+    scanActivePage(true);
   }
 }
 
@@ -86,13 +86,10 @@ function renderSetupSummary() {
   const s = state.settings || {};
   const bar = $('setupSummaryBar');
   const txt = $('setupSummaryText');
-  if (s.creatorNiche || s.contentPillars) {
-    bar.classList.remove('hidden');
-    txt.textContent = `Setup: ${s.contentType || 'General'} • ${s.creatorNiche || s.contentPillars}`;
-  } else {
-    bar.classList.remove('hidden');
-    txt.textContent = 'Tip: Set your Content Type & Niche in Setup & API for smart auto-topics.';
-  }
+  bar.classList.remove('hidden');
+  txt.textContent = (s.creatorNiche || s.contentPillars)
+    ? `${s.contentType || 'General'} • ${s.creatorNiche || s.contentPillars}`
+    : 'Set your niche in Setup for smarter auto-topics';
 }
 
 function renderAutopilotCard() {
@@ -104,13 +101,11 @@ function renderAutopilotCard() {
   }
   card.classList.remove('hidden');
   const freqLabel = ap.frequency === 'weekly' ? 'Weekly' : 'Daily';
-  $('autopilotHeadline').textContent = ap.paused
-    ? `${freqLabel} Autopilot (Paused)`
-    : `${freqLabel} Autopilot Active`;
+  $('autopilotHeadline').textContent = ap.paused ? `${freqLabel} (Paused)` : `${freqLabel} Schedule Active`;
   $('autopilotPauseBtn').textContent = ap.paused ? 'Resume' : 'Pause';
   $('autopilotNextRun').textContent = ap.paused
-    ? 'Paused — click Resume to re-enable'
-    : `Next: ${ap.nextRunAt ? new Date(ap.nextRunAt).toLocaleString() : ap.timeOfDay} • ${(ap.platforms || []).join(', ')} • ${ap.mediaKind || 'text'}`;
+    ? 'Paused'
+    : `Next: ${ap.nextRunAt ? new Date(ap.nextRunAt).toLocaleString() : ap.timeOfDay}`;
 }
 
 async function refreshStatusBadge() {
@@ -127,36 +122,33 @@ async function refreshStatusBadge() {
   }
 
   if (hasUserKey && !isServerMode) {
-    badge.textContent = `Your ${provider.toUpperCase()} Key ✓`;
+    badge.textContent = `${provider.toUpperCase()} Ready ✓`;
     return;
   }
 
   if (isServerMode) {
     try {
       const { health } = await sendBg({ type: 'CHECK_CLOUD' });
-      badge.textContent = health.aiConfigured ? 'Custom API Server ✓' : 'Server Connected (No Key)';
+      badge.textContent = health.aiConfigured ? 'Custom Server ✓' : 'Server (No Key)';
     } catch {
-      badge.textContent = 'Custom Server Offline';
+      badge.textContent = 'Server Offline';
     }
     return;
   }
 
-  badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add Gemini key)' : 'No API Key';
+  badge.textContent = state.settings?.offlineDemoFallback ? 'Demo Mode (add key)' : 'No API Key';
 }
 
 function renderScannedPage(data) {
   state.pageData = data;
   const label = PLATFORM_LABELS[data.platform] || 'Webpage';
-  $('platformPill').textContent = label;
-  $('contextName').textContent = data.profileName || data.title || data.url;
-
   const summaryParts = [
-    `Platform: ${label}`,
-    data.profileName ? `Name/Title: ${data.profileName}` : '',
+    `Site: ${label}`,
+    data.profileName ? `Name: ${data.profileName}` : '',
     data.handle ? `Handle: ${data.handle}` : '',
-    data.bio ? `Bio/Description: ${data.bio}` : 'Bio/Description: (not detected on current view)'
+    data.bio ? `Bio: ${data.bio}` : ''
   ].filter(Boolean);
-  $('scannedSummary').textContent = summaryParts.join('\n');
+  $('scannedSummary').textContent = summaryParts.join('\n') || 'Page scanned.';
 
   const wrap = $('detectedCommentsWrap');
   const chips = $('detectedCommentsChips');
@@ -183,7 +175,6 @@ async function scanActivePage(silent = false) {
   try {
     const res = await sendBg({ type: 'SCAN_PAGE' });
     renderScannedPage(res.data);
-    if (!silent) showBanner('Page scanned successfully.');
   } catch (err) {
     if (!silent) showBanner(err.message, 'error');
   }
@@ -191,7 +182,7 @@ async function scanActivePage(silent = false) {
 
 async function copyText(text) {
   await navigator.clipboard.writeText(text || '');
-  showBanner('Copied to clipboard.');
+  showBanner('Copied.');
 }
 
 function formatBytes(bytes) {
@@ -245,7 +236,7 @@ async function generateAiMediaPreview(kind) {
   const btn = kind === 'video' ? $('genAiVideoBtn') : $('genAiImageBtn');
   const orig = btn.textContent;
   btn.disabled = true;
-  btn.textContent = kind === 'video' ? 'Rendering video...' : 'Rendering PNG...';
+  btn.textContent = kind === 'video' ? 'Making video...' : 'Making image...';
 
   try {
     const res = await sendBg({
@@ -277,7 +268,7 @@ async function generateAiMediaPreview(kind) {
         : await renderGraphicPng(visual, brandLabel);
 
     handleMediaSelect(file);
-    showBanner(`Generated ${file.name} (${formatBytes(file.size)})`);
+    showBanner(`Ready: ${file.name}`);
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {
@@ -286,56 +277,16 @@ async function generateAiMediaPreview(kind) {
   }
 }
 
-async function attachSelectedFileToPage() {
-  const file = state.selectedFile;
-  if (!file) return;
-
-  if (file.size > MAX_MEDIA_BYTES) {
-    showBanner(
-      `File is ${formatBytes(file.size)} (>100 MB). Drop very large videos directly into the site's upload box.`,
-      'error'
-    );
-    return;
-  }
-
-  const btn = $('attachToPageBtn');
-  setLoading(btn, true, 'Attaching...');
-  try {
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
-      reader.onerror = () => reject(new Error('Could not read selected file.'));
-      reader.readAsDataURL(file);
-    });
-
-    await sendBg({
-      type: 'ATTACH_MEDIA_FILE',
-      payload: { name: file.name, mimeType: file.type, base64 }
-    });
-    showBanner(`Attached "${file.name}" to the page.`);
-  } catch (err) {
-    showBanner(err.message, 'error');
-  } finally {
-    setLoading(btn, false);
-  }
-}
-
 function resetComposerAfterRun() {
   $('uploadTopic').value = '';
   $('autoScheduleAt').value = '';
   clearMedia();
-  $('uploadResult').classList.add('hidden');
-  $('outTitle').value = '';
-  $('outCaption').value = '';
-  $('outHashtags').value = '';
-  $('outTags').value = '';
-  $('outTipBox').textContent = '';
 }
 
 async function runUnifiedPost() {
   const platforms = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   if (!platforms.length) {
-    showBanner('Select at least one platform.', 'error');
+    showBanner('Pick at least one platform.', 'error');
     return;
   }
 
@@ -344,7 +295,7 @@ async function runUnifiedPost() {
   const btn = $('runBtn');
 
   if (schedType === 'daily' || schedType === 'weekly') {
-    setLoading(btn, true, 'Saving schedule...');
+    setLoading(btn, true, 'Saving...');
     try {
       const res = await sendBg({
         type: 'SAVE_AUTOPILOT',
@@ -361,9 +312,9 @@ async function runUnifiedPost() {
       });
       state.autopilot = res.autopilot;
       renderAutopilotCard();
-      await refreshQueueTab();
+      await refreshRecentJobs();
       showBanner(
-        `${schedType === 'weekly' ? 'Weekly' : 'Daily'} schedule active! Next run: ${new Date(res.autopilot.nextRunAt).toLocaleString()}`,
+        `${schedType === 'weekly' ? 'Weekly' : 'Daily'} schedule saved! Next: ${new Date(res.autopilot.nextRunAt).toLocaleString()}`,
         'success',
         true
       );
@@ -457,14 +408,14 @@ async function runUnifiedPost() {
 
     resetComposerAfterRun();
     await scanActivePage(true);
-    await refreshQueueTab();
+    await refreshRecentJobs();
 
     showBanner(
       isScheduled
-        ? `Scheduled in Chrome for ${new Date(scheduledAt).toLocaleString()}`
+        ? `Scheduled for ${new Date(scheduledAt).toLocaleString()}`
         : oversizedMedia
-          ? `Opened dialog (${summaryNotes}). Drop "${file.name}" (>100 MB) into the upload box.`
-          : `${job.status}: ${summaryNotes || platforms.join(', ')} (refreshed)`,
+          ? `Opened (${summaryNotes}). Drop "${file.name}" (>100 MB) into the site.`
+          : `${job.status}: ${summaryNotes || platforms.join(', ')}`,
       job.status === 'failed' ? 'error' : 'success',
       true
     );
@@ -475,10 +426,47 @@ async function runUnifiedPost() {
   }
 }
 
+async function refreshRecentJobs() {
+  const card = $('recentJobsCard');
+  const list = $('localJobsList');
+  try {
+    const res = await sendBg({ type: 'GET_LOCAL_JOBS' });
+    const jobs = (res.jobs || []).slice(0, 4);
+    list.innerHTML = '';
+    if (!jobs.length) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    jobs.forEach((job) => {
+      const item = document.createElement('div');
+      item.className = 'option-card';
+      item.innerHTML = `
+        <div class="option-top">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="badge ${job.status}">${job.status}</span>
+            <span class="option-label">${(job.platforms || []).join(', ')}</span>
+          </div>
+          <button class="btn-link">×</button>
+        </div>
+        <div class="option-text" style="font-size:11.5px"></div>
+      `;
+      item.querySelector('.option-text').textContent = job.content?.title || job.topic || job.mediaName || 'Post';
+      item.querySelector('button').addEventListener('click', async () => {
+        await sendBg({ type: 'DELETE_LOCAL_JOB', id: job.id });
+        refreshRecentJobs();
+      });
+      list.appendChild(item);
+    });
+  } catch {
+    card.classList.add('hidden');
+  }
+}
+
 async function auditProfile() {
-  if (!state.pageData) await scanActivePage(true);
+  await scanActivePage(true);
   const btn = $('auditProfileBtn');
-  setLoading(btn, true, 'Auditing...');
+  setLoading(btn, true, 'Optimizing...');
   try {
     const res = await sendBg({
       type: 'RUN_AI',
@@ -509,13 +497,13 @@ async function auditProfile() {
         </div>
         <div class="option-text"></div>
       `;
-      card.querySelector('.option-label').textContent = opt.label || 'Bio Option';
+      card.querySelector('.option-label').textContent = opt.label || 'Option';
       card.querySelector('.option-text').textContent = opt.text || '';
       card.querySelector('.copy-opt-btn').addEventListener('click', () => copyText(opt.text));
       card.querySelector('.insert-bio-btn').addEventListener('click', async () => {
         try {
           await sendBg({ type: 'FILL_BIO', text: opt.text });
-          showBanner('Inserted into active profile field.');
+          showBanner('Inserted.');
         } catch (err) {
           showBanner(err.message, 'error');
         }
@@ -531,14 +519,6 @@ async function auditProfile() {
       issuesList.appendChild(li);
     });
 
-    const stepsList = $('profileStepsList');
-    stepsList.innerHTML = '';
-    (data.nextSteps || []).forEach((item) => {
-      const li = document.createElement('li');
-      li.textContent = item;
-      stepsList.appendChild(li);
-    });
-
     $('profileResult').classList.remove('hidden');
   } catch (err) {
     showBanner(err.message, 'error');
@@ -550,7 +530,7 @@ async function auditProfile() {
 async function generateReplies() {
   const incoming = $('incomingComment').value.trim();
   if (!incoming) {
-    showBanner('Paste or select a comment/DM first.', 'error');
+    showBanner('Paste or tap a comment/DM first.', 'error');
     return;
   }
 
@@ -592,7 +572,7 @@ async function generateReplies() {
       card.querySelector('.insert-reply-btn').addEventListener('click', async () => {
         try {
           await sendBg({ type: 'FILL_REPLY', text: item.text });
-          showBanner('Reply inserted into the page.');
+          showBanner('Inserted.');
         } catch (err) {
           showBanner(err.message, 'error');
         }
@@ -605,71 +585,6 @@ async function generateReplies() {
     showBanner(err.message, 'error');
   } finally {
     setLoading(btn, false);
-  }
-}
-
-async function refreshQueueTab() {
-  const sessionsList = $('browserSessionsList');
-  const jobsList = $('localJobsList');
-
-  try {
-    const sessRes = await sendBg({ type: 'GET_BROWSER_SESSIONS' });
-    sessionsList.innerHTML = '';
-    for (const [plat, label] of [
-      ['youtube', 'YouTube Studio'],
-      ['instagram', 'Instagram'],
-      ['linkedin', 'LinkedIn']
-    ]) {
-      const info = sessRes.sessions?.[plat] || {};
-      const row = document.createElement('div');
-      row.className = 'option-card';
-      row.innerHTML = `
-        <div class="option-top">
-          <div>
-            <span class="option-label">${label}</span>
-            <div class="muted" style="font-size:11px">${info.tabOpen ? 'Tab open in Chrome ✓ (uses your login)' : 'Click Open to sign in / focus tab'}</div>
-          </div>
-          <button class="btn btn-xs ${info.tabOpen ? 'btn-ghost' : 'btn-secondary'}"></button>
-        </div>
-      `;
-      const btn = row.querySelector('button');
-      btn.textContent = info.tabOpen ? 'Focus Tab' : 'Open';
-      btn.addEventListener('click', async () => {
-        await sendBg({ type: 'OPEN_PLATFORM_TAB', platform: plat });
-        refreshQueueTab();
-      });
-      sessionsList.appendChild(row);
-    }
-
-    const jobsRes = await sendBg({ type: 'GET_LOCAL_JOBS' });
-    const jobs = jobsRes.jobs || [];
-    jobsList.innerHTML = '';
-    if (!jobs.length) {
-      jobsList.innerHTML = '<div class="muted">No local automation jobs yet.</div>';
-      return;
-    }
-    jobs.slice(0, 15).forEach((job) => {
-      const card = document.createElement('div');
-      card.className = 'option-card';
-      card.innerHTML = `
-        <div class="option-top">
-          <div style="display:flex;align-items:center;gap:6px">
-            <span class="badge ${job.status}">${job.status}</span>
-            <span class="option-label">${(job.platforms || []).join(', ')}</span>
-          </div>
-          <button class="btn btn-xs btn-ghost">Delete</button>
-        </div>
-        <div class="option-text" style="font-size:11.5px"></div>
-      `;
-      card.querySelector('.option-text').textContent = job.content?.title || job.topic || job.mediaName || 'Job';
-      card.querySelector('button').addEventListener('click', async () => {
-        await sendBg({ type: 'DELETE_LOCAL_JOB', id: job.id });
-        refreshQueueTab();
-      });
-      jobsList.appendChild(card);
-    });
-  } catch (err) {
-    sessionsList.innerHTML = `<div class="muted">${err.message}</div>`;
   }
 }
 
@@ -704,6 +619,7 @@ async function loadSettingsAndAutopilot() {
   renderSetupSummary();
   renderAutopilotCard();
   await refreshStatusBadge();
+  await refreshRecentJobs();
 }
 
 let autoSaveTimer = null;
@@ -728,7 +644,7 @@ function autoSaveSettings(checkAfter = false) {
     };
     const res = await sendBg({ type: 'SAVE_SETTINGS', settings: next });
     state.settings = res.settings;
-    $('settingsSaveBadge').textContent = 'Auto-saved ✓';
+    $('settingsSaveBadge').textContent = 'Saved ✓';
     renderSetupSummary();
     if (checkAfter) await refreshStatusBadge();
   }, 250);
@@ -744,7 +660,7 @@ async function connectCustomBackendUrl() {
     autoSaveSettings(true);
     showBanner(`Allowed ${parsed.origin}`);
   } catch {
-    showBanner('Enter a valid URL (e.g., https://your-service.onrender.com)', 'error');
+    showBanner('Enter a valid URL', 'error');
   }
 }
 
@@ -769,8 +685,8 @@ function wireEvents() {
       const res = await sendBg({ type: 'RUN_AUTOPILOT_NOW' });
       state.autopilot = res.autopilot;
       renderAutopilotCard();
-      await refreshQueueTab();
-      showBanner(`Autopilot ran: ${res.job?.status || 'done'}`, 'success', true);
+      await refreshRecentJobs();
+      showBanner(`Ran: ${res.job?.status || 'done'}`, 'success', true);
     } catch (err) {
       showBanner(err.message, 'error');
     } finally {
@@ -794,7 +710,15 @@ function wireEvents() {
     });
     state.autopilot = res.autopilot;
     renderAutopilotCard();
-    showBanner('Autopilot stopped.');
+    showBanner('Schedule stopped.');
+  });
+
+  $('clearJobsBtn').addEventListener('click', async () => {
+    const res = await sendBg({ type: 'GET_LOCAL_JOBS' });
+    for (const j of res.jobs || []) {
+      await sendBg({ type: 'DELETE_LOCAL_JOB', id: j.id });
+    }
+    refreshRecentJobs();
   });
 
   ['setAiProvider', 'setOfflineDemo', 'setContentType', 'setPrefLang', 'setPrefTone'].forEach((id) => {
@@ -817,7 +741,7 @@ function wireEvents() {
     const val = e.target.value;
     $('setAiApiKey').value = val;
     if (val.trim()) $('setAiProvider').value = 'gemini';
-    $('quickSaveBadge').textContent = 'Auto-saved ✓';
+    $('quickSaveBadge').textContent = 'Saved ✓';
     autoSaveSettings(true);
   });
   $('quickGeminiKeyInput').addEventListener('blur', () => refreshStatusBadge());
@@ -826,9 +750,7 @@ function wireEvents() {
   });
   $('quickOpenApiBtn').addEventListener('click', () => switchTab('settings'));
 
-  $('scanBtn').addEventListener('click', () => scanActivePage(false));
   $('rescanBtn2').addEventListener('click', () => scanActivePage(false));
-  $('refreshQueueBtn').addEventListener('click', refreshQueueTab);
 
   $('mediaFileInput').addEventListener('change', (e) => handleMediaSelect(e.target.files?.[0]));
   $('mediaDropzone').addEventListener('dragover', (e) => e.preventDefault());
@@ -838,7 +760,6 @@ function wireEvents() {
     if (file) handleMediaSelect(file);
   });
   $('clearMediaBtn').addEventListener('click', clearMedia);
-  $('attachToPageBtn').addEventListener('click', attachSelectedFileToPage);
 
   $('genAiImageBtn').addEventListener('click', () => generateAiMediaPreview('image'));
   $('genAiVideoBtn').addEventListener('click', () => generateAiMediaPreview('video'));
@@ -847,13 +768,6 @@ function wireEvents() {
 
   $('auditProfileBtn').addEventListener('click', auditProfile);
   $('generateRepliesBtn').addEventListener('click', generateReplies);
-
-  document.querySelectorAll('.copy-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = $(btn.dataset.target);
-      if (target) copyText(target.value);
-    });
-  });
 }
 
 (async function init() {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nexus AI Copilot &amp; Autopilot</title>
+  <title>Nexus</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -16,49 +16,35 @@
           <div class="brand-sub" id="modeBadge">Checking API Key...</div>
         </div>
       </div>
-      <div class="topbar-actions">
-        <button id="scanBtn" class="btn btn-ghost btn-sm" title="Scan active browser page">
-          Scan Page
-        </button>
-        <button id="settingsToggleBtn" class="btn btn-secondary btn-sm" title="Content Setup &amp; API Key">
-          Setup &amp; API
-        </button>
-      </div>
+      <button id="settingsToggleBtn" class="btn btn-icon" title="Setup &amp; API Key">⚙</button>
     </header>
-
-    <div class="context-bar" id="contextBar">
-      <span class="platform-pill" id="platformPill">Detecting...</span>
-      <span class="context-name" id="contextName">Click "Scan Page" on YouTube, Instagram, or LinkedIn</span>
-    </div>
 
     <div id="quickApiBar" class="card quick-api-card hidden">
       <div class="card-header">
-        <label for="quickGeminiKeyInput">Enter Your Gemini API Key (auto-saves)</label>
+        <label for="quickGeminiKeyInput">Gemini API Key (auto-saves)</label>
         <span id="quickSaveBadge" class="save-badge"></span>
       </div>
       <div class="key-row">
-        <input type="password" id="quickGeminiKeyInput" placeholder="Paste your Gemini API key (AIza...) here" />
-        <button type="button" id="quickOpenApiBtn" class="btn btn-xs btn-ghost">More</button>
+        <input type="password" id="quickGeminiKeyInput" placeholder="Paste Gemini key (AIza...) here" />
+        <button type="button" id="quickOpenApiBtn" class="btn btn-xs btn-ghost">⚙</button>
       </div>
     </div>
 
     <div id="statusBanner" class="status-banner hidden"></div>
 
-    <nav class="tabs" id="mainTabs">
-      <button class="tab active" data-tab="upload">Upload &amp; Post</button>
+    <nav class="tabs tabs-3" id="mainTabs">
+      <button class="tab active" data-tab="upload">Post</button>
       <button class="tab" data-tab="profile">Profile</button>
       <button class="tab" data-tab="replies">Replies</button>
-      <button class="tab" data-tab="queue">Queue</button>
     </nav>
 
-    <!-- UPLOAD & POST TAB (MANUAL + COMPLETE AUTOPILOT) -->
+    <!-- POST TAB -->
     <section class="panel active" id="tab-upload">
-      <!-- Active Autopilot Status Card -->
       <div id="autopilotStatusCard" class="card quick-api-card hidden">
         <div class="card-header">
           <div>
-            <strong id="autopilotHeadline">Autopilot Active</strong>
-            <div class="muted" id="autopilotNextRun" style="font-size:11px">Next run: --</div>
+            <strong id="autopilotHeadline">Schedule Active</strong>
+            <div class="muted" id="autopilotNextRun" style="font-size:11px">Next: --</div>
           </div>
           <div class="media-actions">
             <button id="autopilotRunNowBtn" class="btn btn-xs btn-accent">Run Now</button>
@@ -69,68 +55,37 @@
       </div>
 
       <div class="card">
-        <div id="setupSummaryBar" class="tip-box setup-bar hidden">
-          <span id="setupSummaryText"></span>
-          <button type="button" id="editSetupBtn" class="btn-link">Edit Setup</button>
+        <div class="field">
+          <label>Where to post</label>
+          <div class="pill-group">
+            <label class="pill-check"><input type="checkbox" name="autoPlat" value="youtube" checked /><span>YouTube</span></label>
+            <label class="pill-check"><input type="checkbox" name="autoPlat" value="instagram" /><span>Instagram</span></label>
+            <label class="pill-check"><input type="checkbox" name="autoPlat" value="linkedin" /><span>LinkedIn</span></label>
+            <label class="pill-check"><input type="checkbox" name="autoPlat" value="web" /><span>This Page</span></label>
+          </div>
         </div>
 
         <div class="field">
-          <label>Platforms</label>
-          <div class="checks">
-            <label class="check"><input type="checkbox" name="autoPlat" value="youtube" checked /> YouTube Studio</label>
-            <label class="check"><input type="checkbox" name="autoPlat" value="instagram" /> Instagram</label>
-            <label class="check"><input type="checkbox" name="autoPlat" value="linkedin" /> LinkedIn</label>
-            <label class="check"><input type="checkbox" name="autoPlat" value="web" /> Current Page</label>
-          </div>
+          <label for="uploadTopic">Topic (leave blank for AI auto-topic)</label>
+          <textarea id="uploadTopic" rows="2" placeholder="What should this post be about?"></textarea>
         </div>
 
-        <div class="field" id="topicFieldWrap">
-          <label for="uploadTopic">Topic (leave blank to auto-pick from Setup)</label>
-          <textarea id="uploadTopic" rows="2" placeholder="e.g., 5 AI workflow hacks for creators (or leave blank for AI auto-topic)..."></textarea>
-        </div>
-
-        <div class="field" id="manualMediaWrap">
-          <div class="label-row">
-            <label>Media (Optional — up to 100 MB)</label>
-            <div class="media-actions">
-              <button type="button" id="genAiImageBtn" class="btn-link">AI Image (PNG)</button>
-              <button type="button" id="genAiVideoBtn" class="btn-link">AI Short Video</button>
-            </div>
+        <div class="field">
+          <label>Media (optional)</label>
+          <div class="media-bar" id="mediaDropzone">
+            <label class="btn btn-sm btn-ghost media-pick-btn" for="mediaFileInput">
+              <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
+              Choose File
+            </label>
+            <button type="button" id="genAiImageBtn" class="btn btn-sm btn-secondary">AI Image</button>
+            <button type="button" id="genAiVideoBtn" class="btn btn-sm btn-secondary">AI Video</button>
           </div>
-          <label class="dropzone" for="mediaFileInput" id="mediaDropzone">
-            <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
-            <span id="mediaPlaceholder">Choose video/image or click AI Image / AI Short Video</span>
-          </label>
           <div id="mediaPreviewBox" class="media-preview hidden">
             <div id="mediaPreviewContainer"></div>
             <div class="media-meta">
               <span id="mediaMetaText"></span>
-              <div class="media-actions">
-                <button id="attachToPageBtn" class="btn btn-xs btn-secondary">Attach</button>
-                <button id="clearMediaBtn" class="btn btn-xs btn-ghost">Clear</button>
-              </div>
+              <button id="clearMediaBtn" class="btn btn-xs btn-ghost">Remove</button>
             </div>
-          </div>
-        </div>
-
-        <div class="row-2">
-          <div class="field">
-            <label for="uploadLanguage">Language</label>
-            <select id="uploadLanguage">
-              <option value="English">English</option>
-              <option value="Hinglish">Hinglish</option>
-              <option value="Hindi">Hindi</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="uploadTone">Tone</label>
-            <select id="uploadTone">
-              <option value="Engaging">Engaging</option>
-              <option value="Viral Hook">Viral / Hooky</option>
-              <option value="Professional">Professional</option>
-              <option value="Storytelling">Storytelling</option>
-              <option value="Concise">Short &amp; Punchy</option>
-            </select>
           </div>
         </div>
 
@@ -139,43 +94,41 @@
             <label for="autoScheduleType">When</label>
             <select id="autoScheduleType">
               <option value="now">Now</option>
-              <option value="once">One-Time</option>
+              <option value="once">Pick Date/Time</option>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
             </select>
           </div>
           <div class="field align-end">
-            <label class="check-inline" style="padding-bottom:6px">
+            <label class="check-inline" style="padding-bottom:7px">
               <input type="checkbox" id="autoSubmitToggle" checked />
-              Auto-Publish / Post
+              Auto-Post
             </label>
           </div>
         </div>
 
-        <div class="row-2 hidden" id="autoOnceWrap">
-          <div class="field" style="grid-column: 1 / -1">
-            <label for="autoScheduleAt">Run Date &amp; Time</label>
-            <input type="datetime-local" id="autoScheduleAt" />
-          </div>
+        <div class="field hidden" id="autoOnceWrap">
+          <label for="autoScheduleAt">Date &amp; Time</label>
+          <input type="datetime-local" id="autoScheduleAt" />
         </div>
 
         <div class="row-2 hidden" id="autoRecurringWrap">
-          <div class="field" id="autoMediaWrap">
-            <label for="autoMediaKind">Recurring Media</label>
+          <div class="field">
+            <label for="autoMediaKind">Auto-Media</label>
             <select id="autoMediaKind">
               <option value="none">Text Only</option>
-              <option value="image">AI Image (PNG)</option>
-              <option value="video">AI Short Video</option>
+              <option value="image">AI Image</option>
+              <option value="video">AI Video</option>
             </select>
           </div>
           <div class="field">
-            <label for="autoTimeOfDay">Time of Day</label>
+            <label for="autoTimeOfDay">Time</label>
             <input type="time" id="autoTimeOfDay" value="18:00" />
           </div>
         </div>
 
         <div class="field hidden" id="autoWeekdayWrap">
-          <label for="autoWeekday">Day of Week</label>
+          <label for="autoWeekday">Day</label>
           <select id="autoWeekday">
             <option value="1">Monday</option>
             <option value="2">Tuesday</option>
@@ -187,70 +140,66 @@
           </select>
         </div>
 
-        <button id="runBtn" class="btn btn-primary full-width">
-          Run
-        </button>
+        <details class="more-opts">
+          <summary>More options (Language, Tone, Setup)</summary>
+          <div class="more-opts-body">
+            <div class="row-2">
+              <div class="field">
+                <label for="uploadLanguage">Language</label>
+                <select id="uploadLanguage">
+                  <option value="English">English</option>
+                  <option value="Hinglish">Hinglish</option>
+                  <option value="Hindi">Hindi</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="uploadTone">Tone</label>
+                <select id="uploadTone">
+                  <option value="Engaging">Engaging</option>
+                  <option value="Viral Hook">Viral / Hooky</option>
+                  <option value="Professional">Professional</option>
+                  <option value="Storytelling">Storytelling</option>
+                  <option value="Concise">Short &amp; Punchy</option>
+                </select>
+              </div>
+            </div>
+            <div id="setupSummaryBar" class="tip-box setup-bar hidden">
+              <span id="setupSummaryText"></span>
+              <button type="button" id="editSetupBtn" class="btn-link">Edit</button>
+            </div>
+          </div>
+        </details>
+
+        <button id="runBtn" class="btn btn-primary full-width">Run</button>
       </div>
 
-      <div id="uploadResult" class="card hidden">
+      <div id="recentJobsCard" class="card hidden">
         <div class="card-header">
-          <h3>Last Generated Output</h3>
+          <h3>Recent</h3>
+          <button id="clearJobsBtn" class="btn-link">Clear</button>
         </div>
-
-        <div class="field">
-          <div class="label-row">
-            <label for="outTitle">Title / Opening Hook</label>
-            <button class="btn-link copy-btn" data-target="outTitle">Copy</button>
-          </div>
-          <input type="text" id="outTitle" />
-        </div>
-
-        <div class="field">
-          <div class="label-row">
-            <label for="outCaption">Caption / Description</label>
-            <button class="btn-link copy-btn" data-target="outCaption">Copy</button>
-          </div>
-          <textarea id="outCaption" rows="4"></textarea>
-        </div>
-
-        <div class="field">
-          <div class="label-row">
-            <label for="outHashtags">Hashtags</label>
-            <button class="btn-link copy-btn" data-target="outHashtags">Copy</button>
-          </div>
-          <input type="text" id="outHashtags" />
-        </div>
-
-        <div class="field">
-          <div class="label-row">
-            <label for="outTags">SEO Tags</label>
-            <button class="btn-link copy-btn" data-target="outTags">Copy</button>
-          </div>
-          <input type="text" id="outTags" />
-        </div>
-
-        <div class="tip-box" id="outTipBox"></div>
+        <div id="localJobsList" class="stack"></div>
       </div>
     </section>
 
-    <!-- PROFILE & PAGE TAB -->
+    <!-- PROFILE TAB -->
     <section class="panel" id="tab-profile">
       <div class="card">
         <div class="card-header">
-          <h3>Scanned Page / Profile</h3>
+          <h3>Page / Profile</h3>
           <button id="rescanBtn2" class="btn btn-xs btn-ghost">Refresh</button>
         </div>
         <div id="scannedSummary" class="scanned-summary">
-          Open your Instagram profile, YouTube Studio/Channel, LinkedIn profile, or webpage and click <strong>Scan Page</strong>.
+          Open your Instagram, YouTube, or LinkedIn profile to scan it.
         </div>
 
         <div class="field">
-          <label for="profileGoal">Optimization Goal</label>
-          <input type="text" id="profileGoal" placeholder="e.g., Get more subscribers, leads, or brand collabs" />
+          <label for="profileGoal">Goal (optional)</label>
+          <input type="text" id="profileGoal" placeholder="e.g., More followers, leads, or subscribers" />
         </div>
 
         <button id="auditProfileBtn" class="btn btn-primary full-width">
-          Audit &amp; Rewrite Bio / Page
+          Optimize Bio / Page
         </button>
       </div>
 
@@ -261,18 +210,13 @@
         </div>
 
         <div class="sub-block">
-          <h4>Improved Bio / Headline Options</h4>
+          <h4>Bio / Headline Ideas</h4>
           <div id="bioOptionsList" class="stack"></div>
         </div>
 
         <div class="sub-block">
-          <h4>Key Improvements</h4>
+          <h4>Tips</h4>
           <ul id="profileIssuesList" class="bullet-list"></ul>
-        </div>
-
-        <div class="sub-block">
-          <h4>Next Steps</h4>
-          <ul id="profileStepsList" class="bullet-list"></ul>
         </div>
       </div>
     </section>
@@ -281,24 +225,24 @@
     <section class="panel" id="tab-replies">
       <div class="card">
         <div id="detectedCommentsWrap" class="hidden">
-          <label>Detected Comments / Messages (click to load)</label>
+          <label>Page Comments (tap to use)</label>
           <div id="detectedCommentsChips" class="chips"></div>
         </div>
 
         <div class="field">
-          <label for="incomingComment">Comment or DM to Reply To</label>
-          <textarea id="incomingComment" rows="3" placeholder="Paste a comment or DM here, or click Scan Page to pull visible comments..."></textarea>
+          <label for="incomingComment">Comment or DM</label>
+          <textarea id="incomingComment" rows="3" placeholder="Paste a comment or DM here..."></textarea>
         </div>
 
         <div class="row-2">
           <div class="field">
-            <label for="replyTone">Reply Goal / Tone</label>
+            <label for="replyTone">Tone</label>
             <select id="replyTone">
-              <option value="Friendly & Engaging">Friendly &amp; Engaging</option>
-              <option value="Helpful Expert">Helpful Expert</option>
-              <option value="Lead / DM Conversion">Convert to Lead / DM</option>
-              <option value="Witty & Short">Witty &amp; Short</option>
-              <option value="Polite & Calm">Calm (Handle Criticism)</option>
+              <option value="Friendly & Engaging">Friendly</option>
+              <option value="Helpful Expert">Helpful</option>
+              <option value="Lead / DM Conversion">Sales / DM</option>
+              <option value="Witty & Short">Short &amp; Witty</option>
+              <option value="Polite & Calm">Calm</option>
             </select>
           </div>
           <div class="field">
@@ -312,45 +256,48 @@
         </div>
 
         <button id="generateRepliesBtn" class="btn btn-primary full-width">
-          Draft 3 Replies
+          Draft Replies
         </button>
       </div>
 
       <div id="repliesResult" class="card hidden">
-        <h3>Reply Drafts</h3>
         <div id="repliesList" class="stack"></div>
       </div>
     </section>
 
-    <!-- BROWSER ACCOUNTS & LOCAL QUEUE TAB -->
-    <section class="panel" id="tab-queue">
-      <div class="card">
-        <div class="card-header">
-          <h3>Your Chrome Accounts (Private)</h3>
-          <button id="refreshQueueBtn" class="btn btn-xs btn-ghost">Refresh</button>
-        </div>
-        <div class="muted" style="font-size:11.5px">
-          Nexus uses your own Chrome login sessions directly — no password or account access is ever sent to any server.
-        </div>
-        <div id="browserSessionsList" class="stack"></div>
-      </div>
-
-      <div class="card">
-        <h3>Autopilot &amp; Local Queue</h3>
-        <div id="localJobsList" class="stack">
-          <div class="muted">No local automation jobs yet.</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- CONTENT SETUP & API PANEL (AUTO-SAVED IN CHROME) -->
+    <!-- SETUP & API PANEL -->
     <section class="panel" id="tab-settings">
       <div class="card">
         <div class="card-header">
-          <h3>Creator Content Setup (For Autopilot)</h3>
+          <h3>Setup &amp; API</h3>
           <div class="media-actions">
             <span id="settingsSaveBadge" class="save-badge">Auto-save ready</span>
-            <button id="closeSettingsBtn" class="btn btn-xs btn-ghost">Back</button>
+            <button id="closeSettingsBtn" class="btn btn-xs btn-ghost">Done</button>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="setAiProvider">AI Provider</label>
+            <select id="setAiProvider">
+              <option value="gemini">Gemini (Free)</option>
+              <option value="groq">Groq (Free)</option>
+              <option value="openai">OpenAI</option>
+              <option value="claude">Claude</option>
+              <option value="server">Custom Server</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setAiModel">Model (optional)</label>
+            <input type="text" id="setAiModel" placeholder="Auto" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setAiApiKey">API Key (auto-saves)</label>
+          <div class="key-row">
+            <input type="password" id="setAiApiKey" placeholder="Paste your API key..." />
+            <button type="button" id="toggleExtKeyBtn" class="btn btn-xs btn-ghost">Show</button>
           </div>
         </div>
 
@@ -361,10 +308,10 @@
               <option value="Educational / Tips">Educational / Tips</option>
               <option value="Tech & AI">Tech &amp; AI</option>
               <option value="Business & Growth">Business &amp; Growth</option>
-              <option value="Motivation & Mindset">Motivation &amp; Mindset</option>
-              <option value="Fitness & Lifestyle">Fitness &amp; Lifestyle</option>
-              <option value="Finance & Career">Finance &amp; Career</option>
-              <option value="Entertainment & Storytelling">Entertainment / Story</option>
+              <option value="Motivation & Mindset">Motivation</option>
+              <option value="Fitness & Lifestyle">Fitness</option>
+              <option value="Finance & Career">Finance</option>
+              <option value="Entertainment & Storytelling">Entertainment</option>
             </select>
           </div>
           <div class="field">
@@ -378,18 +325,18 @@
         </div>
 
         <div class="field">
-          <label for="setNiche">Your Niche / Channel Topic</label>
-          <input type="text" id="setNiche" placeholder="e.g., AI tools for students &amp; creators, SaaS tips" />
+          <label for="setNiche">Your Niche</label>
+          <input type="text" id="setNiche" placeholder="e.g., AI tools for creators, SaaS tips" />
         </div>
 
         <div class="field">
           <label for="setAudience">Target Audience</label>
-          <input type="text" id="setAudience" placeholder="e.g., Freelancers, developers, beginners in India" />
+          <input type="text" id="setAudience" placeholder="e.g., Students, freelancers, founders" />
         </div>
 
         <div class="field">
-          <label for="setPillars">Topic Pillars (AI picks topics from these)</label>
-          <textarea id="setPillars" rows="2" placeholder="e.g., Daily AI hacks, productivity tools, workflow breakdowns, mistakes to avoid"></textarea>
+          <label for="setPillars">Topic Pillars</label>
+          <textarea id="setPillars" rows="2" placeholder="Topics AI should pick from..."></textarea>
         </div>
 
         <div class="row-2">
@@ -405,51 +352,22 @@
           </div>
           <div class="field">
             <label for="setBrandVoice">Brand Voice</label>
-            <input type="text" id="setBrandVoice" placeholder="e.g., Friendly, practical, no fluff" />
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>API Section (Stored Locally)</h3>
-
-        <div class="row-2">
-          <div class="field">
-            <label for="setAiProvider">AI Provider</label>
-            <select id="setAiProvider">
-              <option value="gemini">Google Gemini (Free Tier)</option>
-              <option value="groq">Groq (Free Tier)</option>
-              <option value="openai">OpenAI (GPT)</option>
-              <option value="claude">Anthropic Claude</option>
-              <option value="server">Optional Custom API Server</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="setAiModel">Model (optional)</label>
-            <input type="text" id="setAiModel" placeholder="Auto: gemini-3.5-flash-lite" />
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="setAiApiKey">Enter API Key (auto-saves in Chrome)</label>
-          <div class="key-row">
-            <input type="password" id="setAiApiKey" placeholder="Paste Gemini / Groq / OpenAI / Claude API key..." />
-            <button type="button" id="toggleExtKeyBtn" class="btn btn-xs btn-ghost">Show</button>
+            <input type="text" id="setBrandVoice" placeholder="e.g., Friendly, crisp" />
           </div>
         </div>
 
         <div class="field">
           <label class="check-inline">
             <input type="checkbox" id="setOfflineDemo" />
-            Allow Demo fallback if no API key is entered yet
+            Demo mode if no API key
           </label>
         </div>
       </div>
 
       <div class="card hidden" id="optionalServerCard">
-        <h3>Optional Custom API Server</h3>
+        <h3>Custom API Server</h3>
         <div class="field">
-          <label for="setBackendUrl">API Server URL</label>
+          <label for="setBackendUrl">Server URL</label>
           <div class="key-row">
             <input type="text" id="setBackendUrl" placeholder="https://your-service.onrender.com" />
             <button type="button" id="grantUrlPermBtn" class="btn btn-xs btn-secondary">Allow</button>
