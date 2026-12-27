@@ -9,7 +9,6 @@ const state = {
   autopilot: null,
   selectedFile: null,
   selectedMediaUrl: null,
-  opMode: 'manual',
   lastActiveTab: 'upload'
 };
 
@@ -68,44 +67,19 @@ function switchTab(tabName) {
   }
 }
 
-function syncAutomateUi() {
-  const isAuto = state.opMode === 'automate';
-  $('manualPlatformWrap').classList.toggle('hidden', isAuto);
-  $('autoPlatformsWrap').classList.toggle('hidden', !isAuto);
-  $('autoTopicModeWrap').classList.toggle('hidden', !isAuto);
-  $('autoOptionsWrap').classList.toggle('hidden', !isAuto);
-  $('manualActionRow').classList.toggle('hidden', isAuto);
-  $('automateActionRow').classList.toggle('hidden', !isAuto);
-
-  const topicMode = $('autoTopicMode').value;
-  $('topicFieldWrap').classList.toggle('hidden', isAuto && topicMode === 'auto');
-
+function syncScheduleUi() {
   const schedType = $('autoScheduleType').value;
-  $('autoOnceWrap').classList.toggle('hidden', !isAuto || schedType !== 'once');
-  $('autoRecurringWrap').classList.toggle('hidden', !isAuto || (schedType !== 'daily' && schedType !== 'weekly'));
-  $('autoWeekdayWrap').classList.toggle('hidden', !isAuto || schedType !== 'weekly');
+  $('autoOnceWrap').classList.toggle('hidden', schedType !== 'once');
+  $('autoRecurringWrap').classList.toggle('hidden', schedType !== 'daily' && schedType !== 'weekly');
+  $('autoWeekdayWrap').classList.toggle('hidden', schedType !== 'weekly');
 
-  const mediaChoice = $('autoMediaKind').value;
-  const showFilePicker = !isAuto || mediaChoice === 'selected';
-  $('manualMediaWrap').classList.toggle('hidden', !showFilePicker);
-
-  if (!isAuto) {
-    $('runAutomateBtn').textContent = 'Run / Start Autopilot';
-  } else if (schedType === 'now') {
-    $('runAutomateBtn').textContent = 'Run Now Across Platforms';
+  if (schedType === 'now') {
+    $('runBtn').textContent = 'Run';
   } else if (schedType === 'once') {
-    $('runAutomateBtn').textContent = 'Schedule One-Time Post';
+    $('runBtn').textContent = 'Schedule Run';
   } else {
-    $('runAutomateBtn').textContent = `Save & Start ${schedType === 'weekly' ? 'Weekly' : 'Daily'} Autopilot`;
+    $('runBtn').textContent = `Save ${schedType === 'weekly' ? 'Weekly' : 'Daily'} Schedule`;
   }
-}
-
-function setOpMode(mode) {
-  state.opMode = mode;
-  document.querySelectorAll('.mode-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.opMode === mode);
-  });
-  syncAutomateUi();
 }
 
 function renderSetupSummary() {
@@ -175,11 +149,6 @@ function renderScannedPage(data) {
   const label = PLATFORM_LABELS[data.platform] || 'Webpage';
   $('platformPill').textContent = label;
   $('contextName').textContent = data.profileName || data.title || data.url;
-
-  const uploadPlat = data.platform === 'youtube' ? 'youtube_studio' : data.platform;
-  if ($('uploadPlatform').querySelector(`option[value="${uploadPlat}"]`)) {
-    $('uploadPlatform').value = uploadPlat;
-  }
 
   const summaryParts = [
     `Platform: ${label}`,
@@ -267,6 +236,11 @@ function handleMediaSelect(file) {
   $('mediaPreviewBox').classList.remove('hidden');
 }
 
+function getPrimaryPlatform() {
+  const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
+  return checked[0] || 'youtube';
+}
+
 async function generateAiMediaPreview(kind) {
   const btn = kind === 'video' ? $('genAiVideoBtn') : $('genAiImageBtn');
   const orig = btn.textContent;
@@ -278,7 +252,7 @@ async function generateAiMediaPreview(kind) {
       type: 'RUN_AI',
       task: 'upload_pack',
       payload: {
-        platform: $('uploadPlatform').value,
+        platform: getPrimaryPlatform(),
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
         topic: $('uploadTopic').value,
@@ -346,82 +320,6 @@ async function attachSelectedFileToPage() {
   }
 }
 
-async function generateUploadPack() {
-  const btn = $('generateUploadBtn');
-  setLoading(btn, true, 'Running...');
-  try {
-    const platform = $('uploadPlatform').value;
-    const file = state.selectedFile;
-    let mediaJobId = '';
-    let oversizedMedia = false;
-
-    if (file) {
-      if (file.size <= MAX_MEDIA_BYTES) {
-        mediaJobId = `manual-${crypto.randomUUID()}`;
-        await saveMediaBlob(mediaJobId, file);
-      } else {
-        oversizedMedia = true;
-      }
-    }
-
-    const aiRes = await sendBg({
-      type: 'RUN_AI',
-      task: 'upload_pack',
-      payload: {
-        platform,
-        language: $('uploadLanguage').value,
-        tone: $('uploadTone').value,
-        topic: $('uploadTopic').value,
-        autoPickTopic: !$('uploadTopic').value.trim(),
-        mediaName: file?.name || '',
-        mediaType: file?.type || '',
-        mediaSize: file ? formatBytes(file.size) : '',
-        pageSummary: state.pageData
-          ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
-          : {}
-      }
-    });
-
-    const data = aiRes.data || {};
-    const content = {
-      title: data.title || '',
-      caption: data.caption || '',
-      hashtags: data.hashtags || '',
-      tags: data.tags || ''
-    };
-
-    const runRes = await sendBg({
-      type: 'RUN_MANUAL_IN_BROWSER',
-      payload: {
-        platform,
-        mediaJobId,
-        autoSubmit: $('autoSubmitToggle').checked,
-        content
-      }
-    });
-
-    const notes = runRes.notes?.join(', ') || runRes.status || 'done';
-    const mediaLabel = file?.name || '';
-
-    resetComposerAfterRun();
-    await scanActivePage(true);
-
-    showBanner(
-      oversizedMedia
-        ? `Opened ${platform} (${notes}). Drop "${mediaLabel}" (>100 MB) into the site's upload box.`
-        : runRes.status === 'auto_posted'
-          ? `${platform}: Auto-posted (${notes}) (refreshed)`
-          : `${platform}: ${notes} — review & click Publish (refreshed)`,
-      'success',
-      true
-    );
-  } catch (err) {
-    showBanner(err.message, 'error');
-  } finally {
-    setLoading(btn, false);
-  }
-}
-
 function resetComposerAfterRun() {
   $('uploadTopic').value = '';
   $('autoScheduleAt').value = '';
@@ -434,23 +332,19 @@ function resetComposerAfterRun() {
   $('outTipBox').textContent = '';
 }
 
-async function runCompleteAutomate() {
+async function runUnifiedPost() {
   const platforms = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   if (!platforms.length) {
-    showBanner('Select at least one target platform.', 'error');
+    showBanner('Select at least one platform.', 'error');
     return;
   }
 
   const schedType = $('autoScheduleType').value;
-  const topicMode = $('autoTopicMode').value;
-  const mediaChoice = $('autoMediaKind').value;
   const autoSubmit = $('autoSubmitToggle').checked;
+  const btn = $('runBtn');
 
-  const btn = $('runAutomateBtn');
-
-  // 1. Recurring Daily / Weekly Autopilot setup
   if (schedType === 'daily' || schedType === 'weekly') {
-    setLoading(btn, true, 'Saving Autopilot...');
+    setLoading(btn, true, 'Saving schedule...');
     try {
       const res = await sendBg({
         type: 'SAVE_AUTOPILOT',
@@ -461,7 +355,7 @@ async function runCompleteAutomate() {
           timeOfDay: $('autoTimeOfDay').value || '18:00',
           dayOfWeek: Number($('autoWeekday').value || 1),
           platforms,
-          mediaKind: mediaChoice === 'selected' ? 'image' : mediaChoice,
+          mediaKind: $('autoMediaKind').value || 'none',
           autoSubmit
         }
       });
@@ -469,7 +363,7 @@ async function runCompleteAutomate() {
       renderAutopilotCard();
       await refreshQueueTab();
       showBanner(
-        `${schedType === 'weekly' ? 'Weekly' : 'Daily'} Autopilot active! Next post: ${new Date(res.autopilot.nextRunAt).toLocaleString()}`,
+        `${schedType === 'weekly' ? 'Weekly' : 'Daily'} schedule active! Next run: ${new Date(res.autopilot.nextRunAt).toLocaleString()}`,
         'success',
         true
       );
@@ -481,12 +375,11 @@ async function runCompleteAutomate() {
     return;
   }
 
-  // 2. Immediate or One-Time Scheduled Complete Automate run
-  setLoading(btn, true, schedType === 'once' ? 'Scheduling...' : 'Running Autopilot...');
+  setLoading(btn, true, schedType === 'once' ? 'Scheduling...' : 'Running...');
   try {
     const jobId = crypto.randomUUID();
-    const customTopic = topicMode === 'custom' ? $('uploadTopic').value.trim() : '';
-    const file = mediaChoice === 'selected' ? state.selectedFile : null;
+    const topicText = $('uploadTopic').value.trim();
+    const file = state.selectedFile;
     let hasMediaBlob = false;
     let oversizedMedia = false;
 
@@ -505,7 +398,7 @@ async function runCompleteAutomate() {
 
     let content = { title: '', caption: '', hashtags: '', tags: '' };
     let visual = null;
-    let pickedTopic = customTopic;
+    let pickedTopic = topicText;
 
     if (!isScheduled) {
       const aiRes = await sendBg({
@@ -515,15 +408,18 @@ async function runCompleteAutomate() {
           platform: platforms[0] || 'youtube',
           language: $('uploadLanguage').value,
           tone: $('uploadTone').value,
-          topic: customTopic,
-          autoPickTopic: !customTopic,
+          topic: topicText,
+          autoPickTopic: !topicText,
           mediaName: file?.name || '',
           mediaType: file?.type || '',
-          mediaSize: file ? formatBytes(file.size) : ''
+          mediaSize: file ? formatBytes(file.size) : '',
+          pageSummary: state.pageData
+            ? { profileName: state.pageData.profileName, handle: state.pageData.handle }
+            : {}
         }
       });
       const d = aiRes.data || {};
-      pickedTopic = customTopic || d.pickedTopic || '';
+      pickedTopic = topicText || d.pickedTopic || '';
       visual = d.visual || null;
       content = {
         title: d.title || '',
@@ -531,17 +427,6 @@ async function runCompleteAutomate() {
         hashtags: d.hashtags || '',
         tags: d.tags || ''
       };
-
-      // Render AI PNG or short WebM video right in Side Panel when requested
-      if (!hasMediaBlob && (mediaChoice === 'image' || mediaChoice === 'video')) {
-        const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
-        const renderedFile =
-          mediaChoice === 'video'
-            ? await renderShortVideoWebm(visual || { headline: content.title }, brandLabel)
-            : await renderGraphicPng(visual || { headline: content.title }, brandLabel);
-        await saveMediaBlob(jobId, renderedFile);
-        hasMediaBlob = true;
-      }
     }
 
     const res = await sendBg({
@@ -555,7 +440,7 @@ async function runCompleteAutomate() {
         topic: pickedTopic,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
-        mediaKind: mediaChoice === 'selected' ? 'none' : mediaChoice,
+        mediaKind: 'none',
         mediaName: file?.name || '',
         mediaType: file?.type || '',
         hasMediaBlob,
@@ -867,9 +752,6 @@ function wireEvents() {
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
-  document.querySelectorAll('.mode-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setOpMode(btn.dataset.opMode));
-  });
 
   $('settingsToggleBtn').addEventListener('click', () => {
     const isSettingsOpen = $('tab-settings').classList.contains('active');
@@ -878,9 +760,7 @@ function wireEvents() {
   $('editSetupBtn').addEventListener('click', () => switchTab('settings'));
   $('closeSettingsBtn').addEventListener('click', () => switchTab(state.lastActiveTab));
 
-  ['autoTopicMode', 'autoMediaKind', 'autoScheduleType'].forEach((id) => {
-    $(id).addEventListener('change', syncAutomateUi);
-  });
+  $('autoScheduleType').addEventListener('change', syncScheduleUi);
 
   $('autopilotRunNowBtn').addEventListener('click', async () => {
     const btn = $('autopilotRunNowBtn');
@@ -963,8 +843,7 @@ function wireEvents() {
   $('genAiImageBtn').addEventListener('click', () => generateAiMediaPreview('image'));
   $('genAiVideoBtn').addEventListener('click', () => generateAiMediaPreview('video'));
 
-  $('generateUploadBtn').addEventListener('click', generateUploadPack);
-  $('runAutomateBtn').addEventListener('click', runCompleteAutomate);
+  $('runBtn').addEventListener('click', runUnifiedPost);
 
   $('auditProfileBtn').addEventListener('click', auditProfile);
   $('generateRepliesBtn').addEventListener('click', generateReplies);
@@ -979,7 +858,7 @@ function wireEvents() {
 
 (async function init() {
   wireEvents();
-  syncAutomateUi();
+  syncScheduleUi();
   await loadSettingsAndAutopilot();
   await scanActivePage(true);
 })();

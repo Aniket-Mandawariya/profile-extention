@@ -69,66 +69,29 @@
       </div>
 
       <div class="card">
-        <div class="card-header">
-          <h3>Mode</h3>
-          <div class="mode-switch">
-            <button type="button" class="mode-btn active" data-op-mode="manual">Manual Copilot</button>
-            <button type="button" class="mode-btn" data-op-mode="automate">Complete Automate</button>
-          </div>
-        </div>
-
         <div id="setupSummaryBar" class="tip-box setup-bar hidden">
           <span id="setupSummaryText"></span>
           <button type="button" id="editSetupBtn" class="btn-link">Edit Setup</button>
         </div>
 
-        <div class="row-2">
-          <div class="field" id="manualPlatformWrap">
-            <label for="uploadPlatform">Platform</label>
-            <select id="uploadPlatform">
-              <option value="youtube_studio">YouTube / Studio</option>
-              <option value="instagram">Instagram</option>
-              <option value="linkedin">LinkedIn</option>
-              <option value="web">General Web</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="uploadLanguage">Language</label>
-            <select id="uploadLanguage">
-              <option value="English">English</option>
-              <option value="Hinglish">Hinglish</option>
-              <option value="Hindi">Hindi</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="field hidden" id="autoPlatformsWrap">
-          <label>Target Platforms in Chrome (1-Click Multi-Post)</label>
+        <div class="field">
+          <label>Platforms</label>
           <div class="checks">
             <label class="check"><input type="checkbox" name="autoPlat" value="youtube" checked /> YouTube Studio</label>
             <label class="check"><input type="checkbox" name="autoPlat" value="instagram" /> Instagram</label>
             <label class="check"><input type="checkbox" name="autoPlat" value="linkedin" /> LinkedIn</label>
+            <label class="check"><input type="checkbox" name="autoPlat" value="web" /> Current Page</label>
           </div>
         </div>
 
-        <!-- Topic Mode (Automate supports Auto-Pick from Setup) -->
-        <div class="field hidden" id="autoTopicModeWrap">
-          <label for="autoTopicMode">Topic Source</label>
-          <select id="autoTopicMode">
-            <option value="auto">AI Auto-Pick from My Content Setup (No typing needed)</option>
-            <option value="custom">Custom Topic Below</option>
-          </select>
-        </div>
-
         <div class="field" id="topicFieldWrap">
-          <label for="uploadTopic">Topic / Post Idea (or leave blank to auto-pick from Setup)</label>
+          <label for="uploadTopic">Topic (leave blank to auto-pick from Setup)</label>
           <textarea id="uploadTopic" rows="2" placeholder="e.g., 5 AI workflow hacks for creators (or leave blank for AI auto-topic)..."></textarea>
         </div>
 
-        <!-- Media Section: File Picker + Free AI Visual/Video Generator -->
         <div class="field" id="manualMediaWrap">
           <div class="label-row">
-            <label>Video or Image (Up to 100 MB or AI-Generated)</label>
+            <label>Media (Optional — up to 100 MB)</label>
             <div class="media-actions">
               <button type="button" id="genAiImageBtn" class="btn-link">AI Image (PNG)</button>
               <button type="button" id="genAiVideoBtn" class="btn-link">AI Short Video</button>
@@ -136,7 +99,7 @@
           </div>
           <label class="dropzone" for="mediaFileInput" id="mediaDropzone">
             <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
-            <span id="mediaPlaceholder">Choose video/image (up to 100 MB) or click AI Image / AI Short Video</span>
+            <span id="mediaPlaceholder">Choose video/image or click AI Image / AI Short Video</span>
           </label>
           <div id="mediaPreviewBox" class="media-preview hidden">
             <div id="mediaPreviewContainer"></div>
@@ -150,24 +113,42 @@
           </div>
         </div>
 
-        <div class="row-2 hidden" id="autoOptionsWrap">
+        <div class="row-2">
           <div class="field">
-            <label for="autoMediaKind">Auto-Media</label>
-            <select id="autoMediaKind">
-              <option value="image">AI Graphic Card (PNG)</option>
-              <option value="video">AI Motion Short Video (.webm)</option>
-              <option value="selected">Use Selected File Above</option>
-              <option value="none">Text Only (No Media)</option>
+            <label for="uploadLanguage">Language</label>
+            <select id="uploadLanguage">
+              <option value="English">English</option>
+              <option value="Hinglish">Hinglish</option>
+              <option value="Hindi">Hindi</option>
             </select>
           </div>
           <div class="field">
-            <label for="autoScheduleType">Schedule</label>
-            <select id="autoScheduleType">
-              <option value="now">Run Now (1-Click)</option>
-              <option value="once">One-Time Date/Time</option>
-              <option value="daily">Daily Autopilot</option>
-              <option value="weekly">Weekly Autopilot</option>
+            <label for="uploadTone">Tone</label>
+            <select id="uploadTone">
+              <option value="Engaging">Engaging</option>
+              <option value="Viral Hook">Viral / Hooky</option>
+              <option value="Professional">Professional</option>
+              <option value="Storytelling">Storytelling</option>
+              <option value="Concise">Short &amp; Punchy</option>
             </select>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="autoScheduleType">When</label>
+            <select id="autoScheduleType">
+              <option value="now">Now</option>
+              <option value="once">One-Time</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
+          <div class="field align-end">
+            <label class="check-inline" style="padding-bottom:6px">
+              <input type="checkbox" id="autoSubmitToggle" checked />
+              Auto-Publish / Post
+            </label>
           </div>
         </div>
 
@@ -179,16 +160,12 @@
         </div>
 
         <div class="row-2 hidden" id="autoRecurringWrap">
-          <div class="field hidden" id="autoWeekdayWrap">
-            <label for="autoWeekday">Day of Week</label>
-            <select id="autoWeekday">
-              <option value="1">Monday</option>
-              <option value="2">Tuesday</option>
-              <option value="3">Wednesday</option>
-              <option value="4">Thursday</option>
-              <option value="5">Friday</option>
-              <option value="6">Saturday</option>
-              <option value="0">Sunday</option>
+          <div class="field" id="autoMediaWrap">
+            <label for="autoMediaKind">Recurring Media</label>
+            <select id="autoMediaKind">
+              <option value="none">Text Only</option>
+              <option value="image">AI Image (PNG)</option>
+              <option value="video">AI Short Video</option>
             </select>
           </div>
           <div class="field">
@@ -197,39 +174,22 @@
           </div>
         </div>
 
-        <div class="row-2">
-          <div class="field">
-            <label for="uploadTone">Tone</label>
-            <select id="uploadTone">
-              <option value="Engaging">Engaging</option>
-              <option value="Viral Hook">Viral / Hooky</option>
-              <option value="Professional">Professional</option>
-              <option value="Storytelling">Storytelling</option>
-              <option value="Concise">Short &amp; Punchy</option>
-            </select>
-          </div>
-          <div class="field align-end">
-            <label class="check-inline" style="padding-bottom:6px">
-              <input type="checkbox" id="autoSubmitToggle" checked />
-              Auto-Publish / Post
-            </label>
-          </div>
+        <div class="field hidden" id="autoWeekdayWrap">
+          <label for="autoWeekday">Day of Week</label>
+          <select id="autoWeekday">
+            <option value="1">Monday</option>
+            <option value="2">Tuesday</option>
+            <option value="3">Wednesday</option>
+            <option value="4">Thursday</option>
+            <option value="5">Friday</option>
+            <option value="6">Saturday</option>
+            <option value="0">Sunday</option>
+          </select>
         </div>
 
-        <div id="manualActionRow">
-          <button id="generateUploadBtn" class="btn btn-primary full-width">
-            Run
-          </button>
-        </div>
-
-        <div id="automateActionRow" class="hidden stack">
-          <button id="runAutomateBtn" class="btn btn-primary full-width">
-            Run / Start Autopilot
-          </button>
-          <div class="muted" style="font-size:11px">
-            Picks fresh topics from your Content Setup, renders AI PNG/WebM media locally, and posts across selected Chrome tabs.
-          </div>
-        </div>
+        <button id="runBtn" class="btn btn-primary full-width">
+          Run
+        </button>
       </div>
 
       <div id="uploadResult" class="card hidden">
