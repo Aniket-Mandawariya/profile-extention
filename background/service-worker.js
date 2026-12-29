@@ -364,7 +364,7 @@ async function prepareMediaArgsForTab(tab, mediaPayload, keyName = 'media', chun
   return { [chunkKeyName]: chunkId };
 }
 
-async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, autoSubmit }) {
+async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, linkedinOptions, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
   if (platform === 'linkedin' && mediaPayload?.base64) {
     await sendToTab(tab.id, tab.url, { type: 'ENSURE_LINKEDIN_DIALOG' }).catch(() => {});
@@ -375,6 +375,7 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, thum
         payload: {
           content,
           media: null,
+          linkedinOptions: linkedinOptions || {},
           mediaAlreadyAttachedName: mediaPayload.name,
           autoSubmit: Boolean(autoSubmit)
         }
@@ -391,6 +392,7 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, thum
       ...mediaArgs,
       ...thumbArgs,
       youtubeOptions: youtubeOptions || {},
+      linkedinOptions: linkedinOptions || {},
       autoSubmit: Boolean(autoSubmit)
     }
   });
@@ -500,12 +502,18 @@ async function executeLocalAutomationJob(jobId) {
     for (const platform of job.platforms || []) {
       try {
         emitProgress(2, 6, `Connecting to ${platform}...`);
+        // Respect per-platform format when running multi-platform (e.g., LinkedIn Text-Only)
+        const platformMedia =
+          platform === 'linkedin' && job.linkedinOptions?.format === 'text'
+            ? null
+            : mediaPayload;
         const res = await runBrowserStepForPlatform({
           platform,
           content,
-          mediaPayload,
+          mediaPayload: platformMedia,
           thumbPayload,
           youtubeOptions: job.youtubeOptions,
+          linkedinOptions: job.linkedinOptions,
           autoSubmit: Boolean(job.autoSubmit)
         });
         results[platform] = res;
@@ -542,6 +550,7 @@ async function runAutopilotCycle(force = false) {
     status: 'running',
     platforms: cfg.platforms?.length ? cfg.platforms : ['linkedin'],
     youtubeOptions: cfg.youtubeOptions || { format: 'shorts', visibility: 'PUBLIC' },
+    linkedinOptions: cfg.linkedinOptions || { format: 'auto', audience: 'ANYONE' },
     topic: '',
     language: settings.preferredLanguage || 'English',
     tone: settings.preferredTone || 'Engaging',

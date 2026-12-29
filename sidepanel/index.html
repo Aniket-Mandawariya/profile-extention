@@ -94,6 +94,28 @@
           </div>
         </div>
 
+        <!-- LinkedIn Options (shown only when LinkedIn is selected) -->
+        <div class="yt-box hidden" id="linkedinOptionsBox">
+          <div class="row-2">
+            <div class="field">
+              <label for="liFormatSelect">LinkedIn Format</label>
+              <select id="liFormatSelect">
+                <option value="auto">Auto (Text / File)</option>
+                <option value="text">Text Only</option>
+                <option value="image">AI Image (PNG)</option>
+                <option value="video">AI Video (.webm)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="liAudienceSelect">Audience</label>
+              <select id="liAudienceSelect">
+                <option value="ANYONE">Anyone</option>
+                <option value="CONNECTIONS">Connections only</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <div class="field">
           <label for="uploadTopic">Topic (leave blank for AI auto-topic)</label>
           <textarea id="uploadTopic" rows="2" placeholder="What should this post be about?"></textarea>

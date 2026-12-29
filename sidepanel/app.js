@@ -71,6 +71,7 @@ function switchTab(tabName) {
 function syncPlatformUi() {
   const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   $('youtubeOptionsBox').classList.toggle('hidden', !checked.includes('youtube'));
+  $('linkedinOptionsBox').classList.toggle('hidden', !checked.includes('linkedin'));
 }
 
 function showProgress(step, total, label) {
@@ -377,9 +378,17 @@ async function runUnifiedPost() {
             format: $('ytFormatSelect').value,
             visibility: $('ytVisibilitySelect').value
           },
+          linkedinOptions: {
+            format: $('liFormatSelect').value,
+            audience: $('liAudienceSelect').value
+          },
           mediaKind: platforms.includes('youtube') && $('autoMediaKind').value === 'none'
             ? 'video'
-            : ($('autoMediaKind').value || 'none'),
+            : platforms.includes('linkedin') && $('liFormatSelect').value === 'image'
+              ? 'image'
+              : platforms.includes('linkedin') && $('liFormatSelect').value === 'video'
+                ? 'video'
+                : ($('autoMediaKind').value || 'none'),
           autoSubmit
         }
       });
@@ -407,9 +416,14 @@ async function runUnifiedPost() {
     const jobId = crypto.randomUUID();
     const topicText = $('uploadTopic').value.trim();
     const youtubeSelected = platforms.includes('youtube');
+    const linkedinSelected = platforms.includes('linkedin');
     const youtubeOptions = {
       format: $('ytFormatSelect').value,
       visibility: $('ytVisibilitySelect').value
+    };
+    const linkedinOptions = {
+      format: $('liFormatSelect').value,
+      audience: $('liAudienceSelect').value
     };
 
     const file = state.selectedFile;
@@ -420,7 +434,7 @@ async function runUnifiedPost() {
     let hasMediaBlob = false;
     let oversizedMedia = false;
 
-    if (file) {
+    if (file && !(linkedinSelected && !youtubeSelected && platforms.length === 1 && linkedinOptions.format === 'text')) {
       if (file.size <= MAX_MEDIA_BYTES) {
         await saveMediaBlob(jobId, file);
         hasMediaBlob = true;
@@ -472,10 +486,10 @@ async function runUnifiedPost() {
         tags: d.tags || ''
       };
 
-      // If YouTube is selected and no video file was picked yet, auto-render an AI video so YouTube Studio receives a real video!
+      const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+      // Auto-render AI media when YouTube is picked without video, or LinkedIn format requests AI Image/Video
       if (youtubeSelected && !hasMediaBlob && !oversizedMedia) {
         showProgress(2, 6, `Rendering AI YouTube ${youtubeOptions.format === 'shorts' ? 'Short (9:16)' : 'Video (16:9)'}...`);
-        const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
         const autoVid = await renderShortVideoWebm(
           visual || { headline: content.title, points: [content.caption?.slice(0, 50)], cta: 'Subscribe!' },
           brandLabel,
@@ -483,6 +497,14 @@ async function runUnifiedPost() {
           { aspect: youtubeOptions.format === 'shorts' ? '9:16' : '16:9' }
         );
         await saveMediaBlob(jobId, autoVid);
+        hasMediaBlob = true;
+      } else if (linkedinSelected && !hasMediaBlob && !oversizedMedia && (linkedinOptions.format === 'image' || linkedinOptions.format === 'video')) {
+        showProgress(2, 5, `Rendering AI LinkedIn ${linkedinOptions.format === 'video' ? 'Video' : 'Image'}...`);
+        const autoLiMedia =
+          linkedinOptions.format === 'video'
+            ? await renderShortVideoWebm(visual || { headline: content.title }, brandLabel, 6000, { aspect: '9:16' })
+            : await renderGraphicPng(visual || { headline: content.title }, brandLabel, { aspect: '1:1' });
+        await saveMediaBlob(jobId, autoLiMedia);
         hasMediaBlob = true;
       }
     }
@@ -496,6 +518,7 @@ async function runUnifiedPost() {
         scheduledAt,
         platforms,
         youtubeOptions,
+        linkedinOptions,
         topic: pickedTopic,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,

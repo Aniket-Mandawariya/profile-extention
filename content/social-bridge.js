@@ -614,10 +614,136 @@
       return { ok: true, fileName: file.name };
     }
 
+    // Smart Wait Flow: if LinkedIn opened its native picker/Editor, wait up to 45s for user selection
+    reportProgress(3, 5, `Select "${file.name}" in LinkedIn dialog (waiting)...`);
+    showToast(`Select "${file.name}" in LinkedIn — Nexus will auto-fill & Post next`);
+    const waitStart = Date.now();
+    while (Date.now() - waitStart < 45000) {
+      const nextBtn = firstVisible(['div[role="dialog"] button.share-box-footer__primary-btn']) ||
+        findByText('div[role="dialog"] button', /^(next|done)$/i);
+      if (nextBtn && isButtonEnabled(nextBtn)) {
+        nextBtn.click();
+        await sleep(800);
+        return { ok: true, fileName: file.name, method: 'smart_wait' };
+      }
+      const preview = firstVisible([
+        'div[role="dialog"] img[src^="blob:"]',
+        'div[role="dialog"] img[src^="data:"]',
+        'div[role="dialog"] video',
+        'div[role="dialog"] .share-creation-state__preview'
+      ]);
+      if (preview) {
+        return { ok: true, fileName: file.name, method: 'smart_wait' };
+      }
+      await sleep(500);
+    }
+
     return {
       ok: false,
-      error: 'LinkedIn blocked programmatic file attach (use Add media in the open dialog).'
+      error: 'Timed out waiting for media selection in LinkedIn.'
     };
+  }
+
+  async function setLinkedInAudience(audience) {
+    if (audience !== 'CONNECTIONS') return false;
+    const settingsBtn =
+      firstVisible([
+        'div[role="dialog"] button.share-unified-settings-entry-button',
+        'div[role="dialog"] button[aria-label*="Post settings" i]'
+      ]) || findByText('div[role="dialog"] button', /\b(anyone|connections)\b/i);
+
+    if (!settingsBtn) return false;
+    settingsBtn.click();
+    await sleep(500);
+
+    const connOpt =
+      firstVisible([
+        'div[role="dialog"] #CONNECTIONS_ONLY',
+        'div[role="dialog"] input[value*="CONNECTIONS" i]'
+      ]) || findByText('div[role="dialog"] label, div[role="dialog"] button, div[role="dialog"] span', /connections only/i);
+
+    if (connOpt) {
+      connOpt.click();
+      await sleep(300);
+    }
+
+    const doneBtn = await waitForEnabledButton(
+      ['div[role="dialog"] button.share-box-footer__primary-btn'],
+      /^(done|save)$/i,
+      2500
+    );
+    if (doneBtn) {
+      doneBtn.click();
+      await sleep(500);
+    }
+    return Boolean(connOpt);
+  }
+
+  async function runLinkedInWorkflow({ content, resolvedMedia, linkedinOptions = {}, mediaAlreadyAttachedName, autoSubmit, notes }) {
+    const totalSteps = 5;
+    reportProgress(2, totalSteps, 'Opening LinkedIn "Start a post" dialog...');
+    await ensureLinkedInPostDialogOpen();
+
+    if (resolvedMedia?.base64 && !mediaAlreadyAttachedName) {
+      reportProgress(3, totalSteps, `Attaching "${resolvedMedia.name}" on LinkedIn...`);
+      const fileRes = await attachLinkedInMedia(resolvedMedia);
+      if (fileRes.ok) {
+        notes.push(`attached ${resolvedMedia.name}`);
+      } else {
+        notes.push(fileRes.error);
+      }
+    }
+
+    if (linkedinOptions.audience === 'CONNECTIONS') {
+      reportProgress(4, totalSteps, 'Setting audience to Connections only...');
+      const audOk = await setLinkedInAudience('CONNECTIONS');
+      if (audOk) notes.push('connections only');
+    }
+
+    reportProgress(4, totalSteps, 'Filling LinkedIn post text...');
+    await waitForSelector([
+      'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+      'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+      'div[role="dialog"] div[contenteditable="true"]'
+    ], 5000);
+
+    const fillRes = autofillUpload(content || {});
+    if (!fillRes.ok) return fillRes;
+    notes.push(...fillRes.filled);
+
+    // Verify text wasn't cleared by a delayed React re-render
+    await sleep(450);
+    const editorCheck = firstVisible([
+      'div[role="dialog"] div.ql-editor[contenteditable="true"]',
+      'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
+      'div[role="dialog"] div[contenteditable="true"]'
+    ]);
+    if (editorCheck && !(editorCheck.innerText || editorCheck.textContent || '').trim()) {
+      autofillUpload(content || {});
+    }
+
+    if (autoSubmit) {
+      reportProgress(5, totalSteps, 'Clicking Post on LinkedIn...');
+      await sleep(700);
+      const postBtn = await waitForEnabledButton(
+        [
+          'div[role="dialog"] button.share-actions__primary-action',
+          'div[role="dialog"] button[aria-label="Post"]'
+        ],
+        /^post$/i,
+        5500
+      );
+      if (postBtn) {
+        postBtn.click();
+        showToast('Auto-posted on LinkedIn!');
+        reportProgress(5, totalSteps, 'Posted on LinkedIn!');
+        return { ok: true, status: 'auto_posted', notes };
+      }
+      notes.push('Post button stayed disabled or not found');
+    }
+
+    showToast('LinkedIn post ready — review & click Post');
+    return { ok: true, status: 'autofilled', notes };
   }
 
   async function attachMediaFile({ name, mimeType, base64 }) {
@@ -851,7 +977,7 @@
     return { ok: true, status: 'autofilled', notes };
   }
 
-  async function runBrowserAutomation({ content, media, mediaChunkId, thumbnail, thumbChunkId, youtubeOptions, mediaAlreadyAttachedName, autoSubmit }) {
+  async function runBrowserAutomation({ content, media, mediaChunkId, thumbnail, thumbChunkId, youtubeOptions, linkedinOptions, mediaAlreadyAttachedName, autoSubmit }) {
     const resolvedMedia = resolveMediaPayload(media, mediaChunkId);
     const resolvedThumb = resolveMediaPayload(thumbnail, thumbChunkId);
     const platform = detectPlatform();
@@ -861,62 +987,14 @@
     }
 
     if (platform === 'linkedin') {
-      // 1-2. Ensure post section dialog is open
-      await ensureLinkedInPostDialogOpen();
-
-      // 3. Attach media BEFORE filling text so LinkedIn modal transitions don't wipe the text
-      if (resolvedMedia?.base64) {
-        const fileRes = await attachLinkedInMedia(resolvedMedia);
-        if (fileRes.ok) {
-          notes.push(`attached ${resolvedMedia.name}`);
-        } else {
-          notes.push(fileRes.error);
-        }
-      }
-
-      // 4. Wait for post editor to be visible (e.g. after returning from media Editor) and fill text
-      await waitForSelector([
-        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
-        'div[role="dialog"] div[contenteditable="true"]'
-      ], 4500);
-
-      const fillRes = autofillUpload(content || {});
-      if (!fillRes.ok) return fillRes;
-      notes.push(...fillRes.filled);
-
-      // Verify text wasn't cleared by a delayed React re-render
-      await sleep(450);
-      const editorCheck = firstVisible([
-        'div[role="dialog"] div.ql-editor[contenteditable="true"]',
-        'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
-        'div[role="dialog"] div[contenteditable="true"]'
-      ]);
-      if (editorCheck && !(editorCheck.innerText || editorCheck.textContent || '').trim()) {
-        autofillUpload(content || {});
-      }
-
-      // 5. Click Post once enabled
-      if (autoSubmit) {
-        await sleep(700);
-        const postBtn = await waitForEnabledButton(
-          [
-            'div[role="dialog"] button.share-actions__primary-action',
-            'div[role="dialog"] button[aria-label="Post"]'
-          ],
-          /^post$/i,
-          5500
-        );
-        if (postBtn) {
-          postBtn.click();
-          showToast('Auto-posted on LinkedIn!');
-          return { ok: true, status: 'auto_posted', notes };
-        }
-        notes.push('Post button stayed disabled or not found');
-      }
-
-      showToast('LinkedIn post ready — review & click Post');
-      return { ok: true, status: 'autofilled', notes };
+      return runLinkedInWorkflow({
+        content,
+        resolvedMedia,
+        linkedinOptions,
+        mediaAlreadyAttachedName,
+        autoSubmit,
+        notes
+      });
     }
 
     if (platform === 'youtube_studio') {
