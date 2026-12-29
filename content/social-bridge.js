@@ -682,28 +682,18 @@
     return Boolean(connOpt);
   }
 
-  async function runLinkedInWorkflow({ content, resolvedMedia, linkedinOptions = {}, mediaAlreadyAttachedName, autoSubmit, notes }) {
-    const totalSteps = 5;
+  async function runLinkedInWorkflow({ content, linkedinOptions = {}, autoSubmit, notes }) {
+    const totalSteps = 4;
     reportProgress(2, totalSteps, 'Opening LinkedIn "Start a post" dialog...');
     await ensureLinkedInPostDialogOpen();
 
-    if (resolvedMedia?.base64 && !mediaAlreadyAttachedName) {
-      reportProgress(3, totalSteps, `Attaching "${resolvedMedia.name}" on LinkedIn...`);
-      const fileRes = await attachLinkedInMedia(resolvedMedia);
-      if (fileRes.ok) {
-        notes.push(`attached ${resolvedMedia.name}`);
-      } else {
-        notes.push(fileRes.error);
-      }
-    }
-
     if (linkedinOptions.audience === 'CONNECTIONS') {
-      reportProgress(4, totalSteps, 'Setting audience to Connections only...');
+      reportProgress(3, totalSteps, 'Setting audience to Connections only...');
       const audOk = await setLinkedInAudience('CONNECTIONS');
       if (audOk) notes.push('connections only');
     }
 
-    reportProgress(4, totalSteps, 'Filling LinkedIn post text...');
+    reportProgress(3, totalSteps, 'Filling LinkedIn post text...');
     await waitForSelector([
       'div[role="dialog"] div.ql-editor[contenteditable="true"]',
       'div[role="dialog"] div[role="textbox"][contenteditable="true"]',
@@ -725,8 +715,15 @@
       autofillUpload(content || {});
     }
 
+    if (linkedinOptions.format === 'manual_media') {
+      notes.push('attach file/document manually on LinkedIn');
+      reportProgress(4, totalSteps, 'Ready — attach your file/document manually & Post');
+      showToast('LinkedIn text filled — attach your file/document manually & click Post');
+      return { ok: true, status: 'autofilled', notes };
+    }
+
     if (autoSubmit) {
-      reportProgress(5, totalSteps, 'Clicking Post on LinkedIn...');
+      reportProgress(4, totalSteps, 'Clicking Post on LinkedIn...');
       await sleep(700);
       const postBtn = await waitForEnabledButton(
         [
@@ -739,7 +736,7 @@
       if (postBtn) {
         postBtn.click();
         showToast('Auto-posted on LinkedIn!');
-        reportProgress(5, totalSteps, 'Posted on LinkedIn!');
+        reportProgress(4, totalSteps, 'Posted on LinkedIn!');
         return { ok: true, status: 'auto_posted', notes };
       }
       notes.push('Post button stayed disabled or not found');
@@ -752,7 +749,10 @@
   async function attachMediaFile({ name, mimeType, base64 }) {
     const platform = detectPlatform();
     if (platform === 'linkedin') {
-      return attachLinkedInMedia({ name, mimeType, base64 });
+      return {
+        ok: false,
+        error: 'LinkedIn auto file upload is disabled — please attach files/documents manually on LinkedIn.'
+      };
     }
     if (!findFileInput(platform)) {
       await ensureUploadDialogOpen(platform);

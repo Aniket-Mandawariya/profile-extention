@@ -68,11 +68,56 @@ function switchTab(tabName) {
   }
 }
 
+function isVideoFile(file) {
+  return Boolean(file && (file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(file.name || '')));
+}
+
+function isImageFile(file) {
+  return Boolean(file && (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.name || '')));
+}
+
 function syncPlatformUi() {
   const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
-  $('youtubeOptionsBox').classList.toggle('hidden', !checked.includes('youtube'));
-  $('instagramOptionsBox').classList.toggle('hidden', !checked.includes('instagram'));
-  $('linkedinOptionsBox').classList.toggle('hidden', !checked.includes('linkedin'));
+  const hasYt = checked.includes('youtube');
+  const hasIg = checked.includes('instagram');
+  const hasLi = checked.includes('linkedin');
+  const liOnly = hasLi && !hasYt && !hasIg;
+
+  $('youtubeOptionsBox').classList.toggle('hidden', !hasYt);
+  $('instagramOptionsBox').classList.toggle('hidden', !hasIg);
+  $('linkedinOptionsBox').classList.toggle('hidden', !hasLi);
+
+  $('mediaLinkedInNotice').classList.toggle('hidden', !hasLi);
+  if (hasLi) {
+    $('mediaLinkedInNotice').textContent = liOnly
+      ? 'Auto file/document upload is disabled for LinkedIn — you have to attach files or documents manually on LinkedIn.'
+      : 'LinkedIn auto file upload is disabled — media will upload to YouTube/Instagram only; attach files manually on LinkedIn.';
+  }
+
+  $('mediaDropzone').classList.toggle('is-disabled', liOnly);
+  $('mediaFileInput').disabled = liOnly;
+  $('genAiImageBtn').disabled = liOnly;
+  $('genAiVideoBtn').disabled = liOnly;
+  $('autoMediaKind').disabled = liOnly;
+  if (liOnly) {
+    $('autoMediaKind').value = 'none';
+    if (state.selectedFile) clearMedia();
+  }
+
+  $('mediaFieldLabel').textContent = liOnly
+    ? 'Media Upload (Disabled for LinkedIn)'
+    : hasYt && !hasIg
+      ? 'Video Upload (MP4 / WebM / MOV)'
+      : hasIg && !hasYt
+        ? 'Media Upload (Video / Image)'
+        : 'Media (Video / Image / Document)';
+
+  $('mediaFileInput').accept =
+    hasYt && !hasIg
+      ? 'video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v'
+      : hasIg && !hasYt
+        ? 'video/*,image/*'
+        : 'video/*,image/*,.pdf,.doc,.docx,.ppt,.pptx,.txt';
 }
 
 function showProgress(step, total, label) {
@@ -233,22 +278,32 @@ function clearMedia() {
 
 function handleMediaSelect(file) {
   if (!file) return;
+  const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
+  if (checked.includes('linkedin') && !checked.includes('youtube') && !checked.includes('instagram')) {
+    showBanner('Auto file/document upload is disabled for LinkedIn — attach it manually on LinkedIn.', 'error');
+    return;
+  }
   clearMedia();
   state.selectedFile = file;
   state.selectedMediaUrl = URL.createObjectURL(file);
 
   const container = $('mediaPreviewContainer');
-  if (file.type.startsWith('video/')) {
+  if (isVideoFile(file)) {
     const video = document.createElement('video');
     video.src = state.selectedMediaUrl;
     video.controls = true;
     video.muted = true;
     container.appendChild(video);
-  } else {
+  } else if (isImageFile(file)) {
     const img = document.createElement('img');
     img.src = state.selectedMediaUrl;
     img.alt = file.name;
     container.appendChild(img);
+  } else {
+    const docBadge = document.createElement('div');
+    docBadge.className = 'doc-preview-badge';
+    docBadge.textContent = `Document selected: ${file.name} (${formatBytes(file.size)})`;
+    container.appendChild(docBadge);
   }
 
   $('mediaMetaText').textContent = `${file.name} (${formatBytes(file.size)})`;
@@ -393,11 +448,9 @@ async function runUnifiedPost() {
             ? 'video'
             : platforms.includes('instagram') && $('autoMediaKind').value === 'none'
               ? ($('igFormatSelect').value === 'reel' ? 'video' : 'image')
-              : platforms.includes('linkedin') && $('liFormatSelect').value === 'image'
-                ? 'image'
-                : platforms.includes('linkedin') && $('liFormatSelect').value === 'video'
-                  ? 'video'
-                  : ($('autoMediaKind').value || 'none'),
+              : platforms.every((p) => p === 'linkedin')
+                ? 'none'
+                : ($('autoMediaKind').value || 'none'),
           autoSubmit
         }
       });
@@ -441,14 +494,17 @@ async function runUnifiedPost() {
     };
 
     const file = state.selectedFile;
-    if (youtubeSelected && file && (file.type || '').startsWith('image/')) {
-      throw new Error('YouTube needs a video file (not an image). Click "AI Video" or use "Optional Thumbnail" for images.');
+    if (youtubeSelected && file && !isVideoFile(file)) {
+      throw new Error('YouTube only accepts video files (MP4/WebM/MOV), not images or documents.');
+    }
+    if (instagramSelected && file && !isVideoFile(file) && !isImageFile(file)) {
+      throw new Error('Instagram only accepts image or video files, not documents (PDF/DOC).');
     }
 
     let hasMediaBlob = false;
     let oversizedMedia = false;
 
-    if (file && !(linkedinSelected && !youtubeSelected && platforms.length === 1 && linkedinOptions.format === 'text')) {
+    if (file && (youtubeSelected || instagramSelected)) {
       if (file.size <= MAX_MEDIA_BYTES) {
         await saveMediaBlob(jobId, file);
         hasMediaBlob = true;
@@ -502,7 +558,7 @@ async function runUnifiedPost() {
       };
 
       const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
-      // Auto-render AI media when YouTube/Instagram need media, or LinkedIn requests AI Image/Video
+      // Auto-render AI media when YouTube/Instagram need media (LinkedIn auto media is disabled)
       if (youtubeSelected && !hasMediaBlob && !oversizedMedia) {
         showProgress(2, 6, `Rendering AI YouTube ${youtubeOptions.format === 'shorts' ? 'Short (9:16)' : 'Video (16:9)'}...`);
         const autoVid = await renderShortVideoWebm(
@@ -521,14 +577,6 @@ async function runUnifiedPost() {
           : await renderGraphicPng(visual || { headline: content.title, cta: 'Save & Share!' }, brandLabel, { aspect: '1:1' });
         await saveMediaBlob(jobId, autoIgMedia);
         hasMediaBlob = true;
-      } else if (linkedinSelected && !hasMediaBlob && !oversizedMedia && (linkedinOptions.format === 'image' || linkedinOptions.format === 'video')) {
-        showProgress(2, 5, `Rendering AI LinkedIn ${linkedinOptions.format === 'video' ? 'Video' : 'Image'}...`);
-        const autoLiMedia =
-          linkedinOptions.format === 'video'
-            ? await renderShortVideoWebm(visual || { headline: content.title }, brandLabel, 6000, { aspect: '9:16' })
-            : await renderGraphicPng(visual || { headline: content.title }, brandLabel, { aspect: '1:1' });
-        await saveMediaBlob(jobId, autoLiMedia);
-        hasMediaBlob = true;
       }
     }
 
@@ -546,9 +594,13 @@ async function runUnifiedPost() {
         topic: pickedTopic,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
-        mediaKind: youtubeSelected && !hasMediaBlob ? 'video' : 'none',
-        mediaName: file?.name || '',
-        mediaType: file?.type || '',
+        mediaKind: youtubeSelected && !hasMediaBlob
+          ? 'video'
+          : instagramSelected && !hasMediaBlob
+            ? (instagramOptions.format === 'reel' ? 'video' : 'image')
+            : 'none',
+        mediaName: (youtubeSelected || instagramSelected) ? (file?.name || '') : '',
+        mediaType: (youtubeSelected || instagramSelected) ? (file?.type || '') : '',
         hasMediaBlob,
         hasThumbBlob,
         autoSubmit,

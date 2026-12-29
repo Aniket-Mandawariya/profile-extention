@@ -114,14 +114,15 @@
 
         <!-- LinkedIn Options (shown only when LinkedIn is selected) -->
         <div class="yt-box hidden" id="linkedinOptionsBox">
+          <div class="warn-box">
+            LinkedIn does not allow automatic file/document upload — attach your image, video, or PDF manually on LinkedIn.
+          </div>
           <div class="row-2">
             <div class="field">
-              <label for="liFormatSelect">LinkedIn Format</label>
+              <label for="liFormatSelect">LinkedIn Post Mode</label>
               <select id="liFormatSelect">
-                <option value="auto">Auto (Text / File)</option>
-                <option value="text">Text Only</option>
-                <option value="image">AI Image (PNG)</option>
-                <option value="video">AI Video (.webm)</option>
+                <option value="text">Text Only (Auto-Post)</option>
+                <option value="manual_media">With Manual File / Doc (Draft)</option>
               </select>
             </div>
             <div class="field">
@@ -139,11 +140,14 @@
           <textarea id="uploadTopic" rows="2" placeholder="What should this post be about?"></textarea>
         </div>
 
-        <div class="field">
-          <label>Media (optional)</label>
+        <div class="field" id="mediaFieldWrap">
+          <label id="mediaFieldLabel">Media (Video / Image / Document)</label>
+          <div id="mediaLinkedInNotice" class="warn-box hidden">
+            LinkedIn auto file upload is disabled — you have to attach files/documents manually on LinkedIn.
+          </div>
           <div class="media-bar" id="mediaDropzone">
-            <label class="btn btn-sm btn-ghost media-pick-btn" for="mediaFileInput">
-              <input type="file" id="mediaFileInput" accept="video/*,image/*" hidden />
+            <label class="btn btn-sm btn-ghost media-pick-btn" for="mediaFileInput" id="mediaPickLabel">
+              <input type="file" id="mediaFileInput" accept="video/*,image/*,.pdf,.doc,.docx,.ppt,.pptx,.txt" hidden />
               Choose File
             </label>
             <button type="button" id="genAiImageBtn" class="btn btn-sm btn-secondary">AI Image</button>

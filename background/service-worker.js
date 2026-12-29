@@ -24,7 +24,7 @@ const DEFAULT_AUTOPILOT = {
   timeOfDay: '18:00',
   dayOfWeek: 1,
   platforms: ['linkedin'],
-  mediaKind: 'image',
+  mediaKind: 'none',
   autoSubmit: true,
   nextRunAt: null,
   lastRunAt: null
@@ -385,21 +385,16 @@ async function prepareMediaArgsForTab(tab, mediaPayload, keyName = 'media', chun
 
 async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, linkedinOptions, instagramOptions, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
-  if (platform === 'linkedin' && mediaPayload?.base64) {
-    await sendToTab(tab.id, tab.url, { type: 'ENSURE_LINKEDIN_DIALOG' }).catch(() => {});
-    const mainRes = await dropOrAttachInMainWorld(tab.id, 'linkedin', mediaPayload).catch(() => ({ ok: false }));
-    if (mainRes?.ok) {
-      return sendToTab(tab.id, tab.url, {
-        type: 'RUN_BROWSER_AUTOMATE',
-        payload: {
-          content,
-          media: null,
-          linkedinOptions: linkedinOptions || {},
-          mediaAlreadyAttachedName: mediaPayload.name,
-          autoSubmit: Boolean(autoSubmit)
-        }
-      });
-    }
+  if (platform === 'linkedin') {
+    return sendToTab(tab.id, tab.url, {
+      type: 'RUN_BROWSER_AUTOMATE',
+      payload: {
+        content,
+        media: null,
+        linkedinOptions: linkedinOptions || {},
+        autoSubmit: Boolean(autoSubmit)
+      }
+    });
   }
 
   if (platform === 'instagram' && mediaPayload?.base64) {
@@ -488,13 +483,14 @@ async function executeLocalAutomationJob(jobId) {
       await updateJob(jobId, { content, topic: job.topic || generated.pickedTopic || '' });
     }
 
-    // Generate AI image or short video in offscreen document if requested (or needed for Instagram) and no file already stored
+    // Generate AI image or short video in offscreen document if requested (only when non-LinkedIn platforms are targeted)
     let hasMediaBlob = Boolean(job.hasMediaBlob);
+    const hasNonLinkedIn = (job.platforms || []).some((p) => p !== 'linkedin');
     const effectiveMediaKind =
       !hasMediaBlob && job.platforms?.includes('instagram') && (!job.mediaKind || job.mediaKind === 'none')
         ? (job.instagramOptions?.format === 'reel' ? 'video' : 'image')
         : job.mediaKind;
-    if (!hasMediaBlob && (effectiveMediaKind === 'image' || effectiveMediaKind === 'video')) {
+    if (hasNonLinkedIn && !hasMediaBlob && (effectiveMediaKind === 'image' || effectiveMediaKind === 'video')) {
       emitProgress(2, 6, `Rendering AI ${effectiveMediaKind}...`);
       const brandLabel = settings.creatorNiche || settings.contentType || 'Nexus';
       const aspect =
@@ -549,11 +545,8 @@ async function executeLocalAutomationJob(jobId) {
     for (const platform of job.platforms || []) {
       try {
         emitProgress(2, 6, `Connecting to ${platform}...`);
-        // Respect per-platform format when running multi-platform (e.g., LinkedIn Text-Only)
-        const platformMedia =
-          platform === 'linkedin' && job.linkedinOptions?.format === 'text'
-            ? null
-            : mediaPayload;
+        // LinkedIn auto file upload is disabled; attach media manually on LinkedIn
+        const platformMedia = platform === 'linkedin' ? null : mediaPayload;
         const res = await runBrowserStepForPlatform({
           platform,
           content,
@@ -599,7 +592,7 @@ async function runAutopilotCycle(force = false) {
     platforms: cfg.platforms?.length ? cfg.platforms : ['linkedin'],
     youtubeOptions: cfg.youtubeOptions || { format: 'shorts', visibility: 'PUBLIC' },
     instagramOptions: cfg.instagramOptions || { format: 'auto', location: '' },
-    linkedinOptions: cfg.linkedinOptions || { format: 'auto', audience: 'ANYONE' },
+    linkedinOptions: cfg.linkedinOptions || { format: 'text', audience: 'ANYONE' },
     topic: '',
     language: settings.preferredLanguage || 'English',
     tone: settings.preferredTone || 'Engaging',
@@ -746,6 +739,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const id = message.id;
         chrome.alarms.clear(`nexus-job:${id}`).catch?.(() => {});
         await deleteMediaBlob(id).catch(() => {});
+        await deleteMediaBlob(`${id}:thumb`).catch(() => {});
         const jobs = (await getJobs()).filter((j) => j.id !== id);
         await saveJobs(jobs);
         sendResponse({ ok: true });
