@@ -662,8 +662,198 @@
    * Browser-native automation: opens the platform composer if needed, attaches media,
    * autofills generated metadata, and optionally clicks Post/Publish.
    */
-  async function runBrowserAutomation({ content, media, mediaChunkId, mediaAlreadyAttachedName, autoSubmit }) {
+  function reportProgress(step, total, label) {
+    try {
+      chrome.runtime?.sendMessage?.({
+        type: 'WORKFLOW_PROGRESS',
+        payload: { step, total, label }
+      })?.catch?.(() => {});
+    } catch {
+      // Ignore in standalone/test contexts
+    }
+  }
+
+  function findYouTubeThumbnailInput() {
+    for (const hostSel of ['ytcp-thumbnail-uploader', 'ytcp-video-thumbnail-with-info', 'ytcp-uploads-details']) {
+      for (const host of queryAllDeep(hostSel)) {
+        const roots = [host, host.shadowRoot].filter(Boolean);
+        for (const r of roots) {
+          const imgInputs = queryAllDeep('input[type="file"]', r).filter((el) =>
+            /image/i.test(el.getAttribute('accept') || '')
+          );
+          if (imgInputs.length > 0) return imgInputs[imgInputs.length - 1];
+        }
+      }
+    }
+    return null;
+  }
+
+  async function fillYouTubeTags(tagsRaw) {
+    const tagList = String(tagsRaw || '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 15);
+    if (!tagList.length) return false;
+
+    let tagsInput = firstVisible([
+      '#tags-container input',
+      'ytcp-chip-bar input#text-input',
+      'input[aria-label*="Tags" i]',
+      'input[placeholder*="Add tag" i]'
+    ]);
+
+    if (!tagsInput) {
+      const showMoreBtn =
+        firstVisible(['ytcp-button#toggle-button', '#toggle-button']) ||
+        findByText('ytcp-button, button', /show more/i);
+      if (showMoreBtn) {
+        showMoreBtn.click();
+        tagsInput = await waitForSelector([
+          '#tags-container input',
+          'ytcp-chip-bar input#text-input',
+          'input[aria-label*="Tags" i]',
+          'input[placeholder*="Add tag" i]'
+        ], 3500);
+      }
+    }
+
+    if (!tagsInput) return false;
+
+    for (const tag of tagList) {
+      setEditableValue(tagsInput, tag);
+      if (typeof KeyboardEvent !== 'undefined') {
+        tagsInput.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          composed: true
+        }));
+      }
+      await sleep(80);
+    }
+    return true;
+  }
+
+  async function runYouTubeStudioWorkflow({ content, resolvedMedia, resolvedThumb, youtubeOptions = {}, autoSubmit, notes }) {
+    const totalSteps = 6;
+    const ytFormat = youtubeOptions.format === 'shorts' ? 'shorts' : 'video';
+    const visibility = ['PUBLIC', 'UNLISTED', 'PRIVATE'].includes(youtubeOptions.visibility)
+      ? youtubeOptions.visibility
+      : 'PUBLIC';
+
+    reportProgress(3, totalSteps, 'Opening YouTube Studio upload dialog...');
+    await ensureUploadDialogOpen('youtube_studio');
+
+    if (resolvedMedia?.base64) {
+      if ((resolvedMedia.mimeType || '').startsWith('image/')) {
+        return {
+          ok: false,
+          error: 'YouTube requires a video file (MP4/WebM), not a standalone image. Choose a video or click AI Video.'
+        };
+      }
+      reportProgress(4, totalSteps, `Attaching video "${resolvedMedia.name}"...`);
+      const fileRes = await attachMediaFile(resolvedMedia);
+      if (fileRes.ok) {
+        notes.push(`attached ${resolvedMedia.name}`);
+        await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 15000);
+      } else {
+        notes.push('YouTube upload input not detected');
+      }
+    }
+
+    reportProgress(5, totalSteps, 'Filling Title, Description, Tags & Audience...');
+    const rawCaption = content?.caption || '';
+    const extraTags = ytFormat === 'shorts' && !/#shorts/i.test(`${rawCaption} ${content?.hashtags || ''}`)
+      ? `${content?.hashtags || ''} #Shorts`.trim()
+      : (content?.hashtags || '');
+
+    const ytContent = {
+      title: (content?.title || '').slice(0, 100),
+      caption: rawCaption,
+      hashtags: extraTags,
+      tags: '' // tags handled separately via Show More chip input
+    };
+
+    const fillRes = autofillUpload(ytContent);
+    if (!fillRes.ok) {
+      showToast('YouTube Upload opened — drop your video file, then click Run');
+      return {
+        ok: true,
+        status: 'ready_for_file',
+        notes: notes.length ? notes : ['Upload dialog opened; drop video file to complete.']
+      };
+    }
+    notes.push(...fillRes.filled);
+
+    // Optional thumbnail upload
+    if (resolvedThumb?.base64) {
+      const thumbInput = findYouTubeThumbnailInput();
+      if (thumbInput) {
+        const thumbFile = buildFileFromPayload(resolvedThumb);
+        const dt = new DataTransfer();
+        dt.items.add(thumbFile);
+        thumbInput.files = dt.files;
+        thumbInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        thumbInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        notes.push(`thumbnail ${resolvedThumb.name}`);
+      }
+    }
+
+    // Audience: No, it's not made for kids
+    const notKids = firstVisible([
+      'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]',
+      'tp-yt-paper-radio-button[name*="NOT_MFK"]'
+    ]);
+    if (notKids) notKids.click();
+
+    // Auto-expand Show More and enter SEO tag chips
+    if (content?.tags) {
+      const tagsOk = await fillYouTubeTags(content.tags);
+      if (tagsOk) notes.push('tags');
+    }
+
+    if (autoSubmit) {
+      reportProgress(6, totalSteps, `Stepping wizard & setting ${visibility}...`);
+      for (let step = 0; step < 3; step += 1) {
+        await sleep(650);
+        const nextBtn = await waitForEnabledButton(['ytcp-button#next-button', '#next-button'], /^next$/i, 3500);
+        if (nextBtn) {
+          nextBtn.click();
+        } else {
+          break;
+        }
+      }
+
+      await sleep(750);
+      const visRadio = await waitForSelector([
+        `tp-yt-paper-radio-button[name="${visibility}"]`,
+        `#privacy-radios tp-yt-paper-radio-button[name="${visibility}"]`
+      ], 3500);
+      if (visRadio) {
+        visRadio.click();
+        notes.push(visibility.toLowerCase());
+      }
+
+      const publishBtn = await waitForEnabledButton(['ytcp-button#done-button', '#done-button'], /^(publish|save)$/i, 12000);
+      if (publishBtn) {
+        publishBtn.click();
+        showToast(`Published (${visibility}) on YouTube Studio!`);
+        reportProgress(6, totalSteps, `Published (${visibility})!`);
+        return { ok: true, status: 'auto_posted', notes };
+      }
+      notes.push('Publish button still waiting on video processing');
+    }
+
+    showToast('YouTube Studio filled — review & click Publish');
+    return { ok: true, status: 'autofilled', notes };
+  }
+
+  async function runBrowserAutomation({ content, media, mediaChunkId, thumbnail, thumbChunkId, youtubeOptions, mediaAlreadyAttachedName, autoSubmit }) {
     const resolvedMedia = resolveMediaPayload(media, mediaChunkId);
+    const resolvedThumb = resolveMediaPayload(thumbnail, thumbChunkId);
     const platform = detectPlatform();
     const notes = [];
     if (mediaAlreadyAttachedName) {
@@ -730,65 +920,14 @@
     }
 
     if (platform === 'youtube_studio') {
-      await ensureUploadDialogOpen('youtube_studio');
-
-      if (resolvedMedia?.base64) {
-        const fileRes = await attachMediaFile(resolvedMedia);
-        if (fileRes.ok) {
-          notes.push(`attached ${resolvedMedia.name}`);
-          await waitForSelector(['#title-textarea #textbox', '#description-textarea #textbox'], 12000);
-        } else {
-          notes.push('YouTube upload input not detected');
-        }
-      }
-
-      const fillRes = autofillUpload(content || {});
-      if (fillRes.ok) {
-        notes.push(...fillRes.filled);
-
-        if (autoSubmit) {
-          await sleep(600);
-          const notKids = firstVisible([
-            'tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]',
-            'tp-yt-paper-radio-button[name*="NOT_MFK"]'
-          ]);
-          if (notKids) notKids.click();
-
-          for (let step = 0; step < 3; step += 1) {
-            await sleep(600);
-            const nextBtn = await waitForEnabledButton(['ytcp-button#next-button', '#next-button'], /^next$/i, 3000);
-            if (nextBtn) {
-              nextBtn.click();
-            } else {
-              break;
-            }
-          }
-
-          await sleep(700);
-          const publicRadio = await waitForSelector([
-            'tp-yt-paper-radio-button[name="PUBLIC"]',
-            '#privacy-radios tp-yt-paper-radio-button[name="PUBLIC"]'
-          ], 3000);
-          if (publicRadio) publicRadio.click();
-
-          const publishBtn = await waitForEnabledButton(['ytcp-button#done-button', '#done-button'], /^(publish|save)$/i, 4500);
-          if (publishBtn) {
-            publishBtn.click();
-            showToast('Published on YouTube Studio!');
-            return { ok: true, status: 'auto_posted', notes };
-          }
-        }
-
-        showToast('YouTube Studio filled — choose audience & Publish');
-        return { ok: true, status: 'autofilled', notes };
-      }
-
-      showToast('YouTube Upload opened — drop your video file, then click Autofill');
-      return {
-        ok: true,
-        status: 'ready_for_file',
-        notes: notes.length ? notes : ['Upload dialog opened; drop video file to complete.']
-      };
+      return runYouTubeStudioWorkflow({
+        content,
+        resolvedMedia,
+        resolvedThumb,
+        youtubeOptions,
+        autoSubmit,
+        notes
+      });
     }
 
     if (platform === 'instagram') {

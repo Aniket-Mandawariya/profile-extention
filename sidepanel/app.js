@@ -9,6 +9,7 @@ const state = {
   autopilot: null,
   selectedFile: null,
   selectedMediaUrl: null,
+  selectedThumb: null,
   lastActiveTab: 'upload'
 };
 
@@ -65,6 +66,32 @@ function switchTab(tabName) {
   if (tabName === 'profile' || tabName === 'replies') {
     scanActivePage(true);
   }
+}
+
+function syncPlatformUi() {
+  const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
+  $('youtubeOptionsBox').classList.toggle('hidden', !checked.includes('youtube'));
+}
+
+function showProgress(step, total, label) {
+  const box = $('progressBox');
+  box.classList.remove('hidden');
+  const pct = Math.max(8, Math.min(100, Math.round((step / Math.max(1, total)) * 100)));
+  $('progressLabel').textContent = label || 'Working...';
+  $('progressStepText').textContent = `${step}/${total}`;
+  $('progressFill').style.width = `${pct}%`;
+}
+
+function hideProgress() {
+  $('progressBox').classList.add('hidden');
+  $('progressFill').style.width = '0%';
+}
+
+function setThumbnailFile(file) {
+  state.selectedThumb = file || null;
+  $('ytThumbName').textContent = file ? file.name : '';
+  $('clearYtThumbBtn').classList.toggle('hidden', !file);
+  if (!file) $('ytThumbInput').value = '';
 }
 
 function syncScheduleUi() {
@@ -262,10 +289,11 @@ async function generateAiMediaPreview(kind) {
       cta: 'Follow for more!'
     };
     const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+    const isYtLandscape = getPrimaryPlatform() === 'youtube' && $('ytFormatSelect').value === 'video';
     const file =
       kind === 'video'
-        ? await renderShortVideoWebm(visual, brandLabel)
-        : await renderGraphicPng(visual, brandLabel);
+        ? await renderShortVideoWebm(visual, brandLabel, 6000, { aspect: isYtLandscape ? '16:9' : '9:16' })
+        : await renderGraphicPng(visual, brandLabel, { aspect: isYtLandscape ? '16:9' : '1:1' });
 
     handleMediaSelect(file);
     showBanner(`Ready: ${file.name}`);
@@ -277,10 +305,49 @@ async function generateAiMediaPreview(kind) {
   }
 }
 
+async function generateYtThumb() {
+  const btn = $('genYtThumbBtn');
+  setLoading(btn, true, 'Making...');
+  try {
+    const res = await sendBg({
+      type: 'RUN_AI',
+      task: 'upload_pack',
+      payload: {
+        platform: 'youtube',
+        youtubeFormat: $('ytFormatSelect').value,
+        language: $('uploadLanguage').value,
+        tone: $('uploadTone').value,
+        topic: $('uploadTopic').value,
+        autoPickTopic: !$('uploadTopic').value.trim()
+      }
+    });
+    const d = res.data || {};
+    if (d.pickedTopic && !$('uploadTopic').value.trim()) {
+      $('uploadTopic').value = d.pickedTopic;
+    }
+    const visual = d.visual || {
+      theme: 'indigo',
+      badge: 'YOUTUBE',
+      headline: d.title || $('uploadTopic').value || 'Must Watch',
+      points: [d.caption?.slice(0, 50) || 'Full breakdown'],
+      cta: 'Watch Now'
+    };
+    const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+    const thumbFile = await renderGraphicPng(visual, brandLabel, { aspect: '16:9' });
+    setThumbnailFile(thumbFile);
+    showBanner(`Thumbnail ready: ${thumbFile.name}`);
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
 function resetComposerAfterRun() {
   $('uploadTopic').value = '';
   $('autoScheduleAt').value = '';
   clearMedia();
+  setThumbnailFile(null);
 }
 
 async function runUnifiedPost() {
@@ -306,7 +373,13 @@ async function runUnifiedPost() {
           timeOfDay: $('autoTimeOfDay').value || '18:00',
           dayOfWeek: Number($('autoWeekday').value || 1),
           platforms,
-          mediaKind: $('autoMediaKind').value || 'none',
+          youtubeOptions: {
+            format: $('ytFormatSelect').value,
+            visibility: $('ytVisibilitySelect').value
+          },
+          mediaKind: platforms.includes('youtube') && $('autoMediaKind').value === 'none'
+            ? 'video'
+            : ($('autoMediaKind').value || 'none'),
           autoSubmit
         }
       });
@@ -327,10 +400,23 @@ async function runUnifiedPost() {
   }
 
   setLoading(btn, true, schedType === 'once' ? 'Scheduling...' : 'Running...');
+  if (schedType === 'now') {
+    showProgress(1, 6, 'Preparing content & media...');
+  }
   try {
     const jobId = crypto.randomUUID();
     const topicText = $('uploadTopic').value.trim();
+    const youtubeSelected = platforms.includes('youtube');
+    const youtubeOptions = {
+      format: $('ytFormatSelect').value,
+      visibility: $('ytVisibilitySelect').value
+    };
+
     const file = state.selectedFile;
+    if (youtubeSelected && file && (file.type || '').startsWith('image/')) {
+      throw new Error('YouTube needs a video file (not an image). Click "AI Video" or use "Optional Thumbnail" for images.');
+    }
+
     let hasMediaBlob = false;
     let oversizedMedia = false;
 
@@ -341,6 +427,12 @@ async function runUnifiedPost() {
       } else {
         oversizedMedia = true;
       }
+    }
+
+    let hasThumbBlob = false;
+    if (youtubeSelected && state.selectedThumb && state.selectedThumb.size <= MAX_MEDIA_BYTES) {
+      await saveMediaBlob(`${jobId}:thumb`, state.selectedThumb);
+      hasThumbBlob = true;
     }
 
     const scheduledVal = schedType === 'once' ? $('autoScheduleAt').value : '';
@@ -357,6 +449,7 @@ async function runUnifiedPost() {
         task: 'upload_pack',
         payload: {
           platform: platforms[0] || 'youtube',
+          youtubeFormat: youtubeOptions.format,
           language: $('uploadLanguage').value,
           tone: $('uploadTone').value,
           topic: topicText,
@@ -378,6 +471,20 @@ async function runUnifiedPost() {
         hashtags: d.hashtags || '',
         tags: d.tags || ''
       };
+
+      // If YouTube is selected and no video file was picked yet, auto-render an AI video so YouTube Studio receives a real video!
+      if (youtubeSelected && !hasMediaBlob && !oversizedMedia) {
+        showProgress(2, 6, `Rendering AI YouTube ${youtubeOptions.format === 'shorts' ? 'Short (9:16)' : 'Video (16:9)'}...`);
+        const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
+        const autoVid = await renderShortVideoWebm(
+          visual || { headline: content.title, points: [content.caption?.slice(0, 50)], cta: 'Subscribe!' },
+          brandLabel,
+          6000,
+          { aspect: youtubeOptions.format === 'shorts' ? '9:16' : '16:9' }
+        );
+        await saveMediaBlob(jobId, autoVid);
+        hasMediaBlob = true;
+      }
     }
 
     const res = await sendBg({
@@ -388,13 +495,15 @@ async function runUnifiedPost() {
         status: isScheduled ? 'scheduled' : 'running',
         scheduledAt,
         platforms,
+        youtubeOptions,
         topic: pickedTopic,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
-        mediaKind: 'none',
+        mediaKind: youtubeSelected && !hasMediaBlob ? 'video' : 'none',
         mediaName: file?.name || '',
         mediaType: file?.type || '',
         hasMediaBlob,
+        hasThumbBlob,
         autoSubmit,
         visual,
         content
@@ -422,6 +531,7 @@ async function runUnifiedPost() {
   } catch (err) {
     showBanner(err.message, 'error');
   } finally {
+    hideProgress();
     setLoading(btn, false);
   }
 }
@@ -764,6 +874,20 @@ function wireEvents() {
   $('genAiImageBtn').addEventListener('click', () => generateAiMediaPreview('image'));
   $('genAiVideoBtn').addEventListener('click', () => generateAiMediaPreview('video'));
 
+  document.querySelectorAll('input[name="autoPlat"]').forEach((el) => {
+    el.addEventListener('change', syncPlatformUi);
+  });
+  $('ytThumbInput').addEventListener('change', (e) => setThumbnailFile(e.target.files?.[0]));
+  $('clearYtThumbBtn').addEventListener('click', () => setThumbnailFile(null));
+  $('genYtThumbBtn').addEventListener('click', generateYtThumb);
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type === 'WORKFLOW_PROGRESS' && message.payload) {
+      const { step, total, label } = message.payload;
+      showProgress(step, total, label);
+    }
+  });
+
   $('runBtn').addEventListener('click', runUnifiedPost);
 
   $('auditProfileBtn').addEventListener('click', auditProfile);
@@ -772,6 +896,7 @@ function wireEvents() {
 
 (async function init() {
   wireEvents();
+  syncPlatformUi();
   syncScheduleUi();
   await loadSettingsAndAutopilot();
   await scanActivePage(true);

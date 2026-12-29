@@ -57,11 +57,40 @@
       <div class="card">
         <div class="field">
           <label>Where to post</label>
-          <div class="pill-group">
+          <div class="pill-group pill-group-3">
             <label class="pill-check"><input type="checkbox" name="autoPlat" value="youtube" checked /><span>YouTube</span></label>
             <label class="pill-check"><input type="checkbox" name="autoPlat" value="instagram" /><span>Instagram</span></label>
             <label class="pill-check"><input type="checkbox" name="autoPlat" value="linkedin" /><span>LinkedIn</span></label>
-            <label class="pill-check"><input type="checkbox" name="autoPlat" value="web" /><span>This Page</span></label>
+          </div>
+        </div>
+
+        <!-- YouTube Options (shown only when YouTube is selected) -->
+        <div class="yt-box" id="youtubeOptionsBox">
+          <div class="row-2">
+            <div class="field">
+              <label for="ytFormatSelect">YouTube Format</label>
+              <select id="ytFormatSelect">
+                <option value="shorts">Shorts (9:16)</option>
+                <option value="video">Video (16:9)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ytVisibilitySelect">Visibility</label>
+              <select id="ytVisibilitySelect">
+                <option value="PUBLIC">Public</option>
+                <option value="UNLISTED">Unlisted</option>
+                <option value="PRIVATE">Private</option>
+              </select>
+            </div>
+          </div>
+          <div class="thumb-row">
+            <label class="btn btn-xs btn-ghost" for="ytThumbInput">
+              <input type="file" id="ytThumbInput" accept="image/png,image/jpeg,image/webp" hidden />
+              Optional Thumbnail
+            </label>
+            <button type="button" id="genYtThumbBtn" class="btn btn-xs btn-secondary">AI Thumbnail</button>
+            <span id="ytThumbName" class="muted" style="font-size:11px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+            <button type="button" id="clearYtThumbBtn" class="btn-link hidden">×</button>
           </div>
         </div>
 
@@ -171,6 +200,16 @@
         </details>
 
         <button id="runBtn" class="btn btn-primary full-width">Run</button>
+
+        <div id="progressBox" class="progress-box hidden">
+          <div class="progress-top">
+            <span id="progressLabel">Starting...</span>
+            <span id="progressStepText">0/6</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
       </div>
 
       <div id="recentJobsCard" class="card hidden">

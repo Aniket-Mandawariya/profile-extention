@@ -133,6 +133,58 @@ body {
   gap: 6px;
 }
 
+.pill-group-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.yt-box {
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(129, 140, 248, 0.25);
+  border-radius: 10px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.thumb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-box {
+  background: var(--surface-2);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progress-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c7d2fe;
+}
+
+.progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+  transition: width 0.25s ease;
+}
+
 .pill-check {
   display: flex;
   align-items: center;

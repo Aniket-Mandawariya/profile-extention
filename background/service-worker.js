@@ -242,12 +242,12 @@ async function ensureOffscreenDocument() {
   });
 }
 
-async function renderVisualViaOffscreen(jobId, mediaKind, visual, brandLabel) {
+async function renderVisualViaOffscreen(jobId, mediaKind, visual, brandLabel, aspect = '9:16') {
   await ensureOffscreenDocument();
   const res = await chrome.runtime.sendMessage({
     target: 'offscreen',
     type: 'RENDER_AUTOPILOT_MEDIA',
-    payload: { jobId, mediaKind, visual, brandLabel }
+    payload: { jobId, mediaKind, visual, brandLabel, aspect }
   });
   if (!res?.ok) {
     throw new Error(res?.error || 'Offscreen media rendering failed.');
@@ -338,10 +338,17 @@ async function dropOrAttachInMainWorld(tabId, platform, mediaPayload) {
   return results?.[0]?.result || { ok: false };
 }
 
-async function prepareMediaArgsForTab(tab, mediaPayload) {
+function emitProgress(step, total, label) {
+  chrome.runtime.sendMessage({
+    type: 'WORKFLOW_PROGRESS',
+    payload: { step, total, label }
+  }).catch(() => {});
+}
+
+async function prepareMediaArgsForTab(tab, mediaPayload, keyName = 'media', chunkKeyName = 'mediaChunkId') {
   if (!mediaPayload?.base64) return {};
   if (mediaPayload.base64.length <= INLINE_BASE64_LIMIT) {
-    return { media: mediaPayload };
+    return { [keyName]: mediaPayload };
   }
   const chunkId = `chunk-${crypto.randomUUID()}`;
   await sendToTab(tab.id, tab.url, {
@@ -354,10 +361,10 @@ async function prepareMediaArgsForTab(tab, mediaPayload) {
       payload: { id: chunkId, chunk: mediaPayload.base64.slice(i, i + CHUNK_CHAR_SIZE) }
     });
   }
-  return { mediaChunkId: chunkId };
+  return { [chunkKeyName]: chunkId };
 }
 
-async function runBrowserStepForPlatform({ platform, content, mediaPayload, autoSubmit }) {
+async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
   if (platform === 'linkedin' && mediaPayload?.base64) {
     await sendToTab(tab.id, tab.url, { type: 'ENSURE_LINKEDIN_DIALOG' }).catch(() => {});
@@ -375,12 +382,15 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, auto
     }
   }
 
-  const mediaArgs = await prepareMediaArgsForTab(tab, mediaPayload);
+  const mediaArgs = await prepareMediaArgsForTab(tab, mediaPayload, 'media', 'mediaChunkId');
+  const thumbArgs = await prepareMediaArgsForTab(tab, thumbPayload, 'thumbnail', 'thumbChunkId');
   return sendToTab(tab.id, tab.url, {
     type: 'RUN_BROWSER_AUTOMATE',
     payload: {
       content,
       ...mediaArgs,
+      ...thumbArgs,
+      youtubeOptions: youtubeOptions || {},
       autoSubmit: Boolean(autoSubmit)
     }
   });
@@ -410,11 +420,13 @@ async function executeLocalAutomationJob(jobId) {
     let visual = job.visual || null;
 
     if (!content.caption || !content.title) {
+      emitProgress(1, 6, 'Generating title, description & SEO tags...');
       const recentTopics = await getRecentTopics();
       const generated = await runAITask(
         'upload_pack',
         {
           platform: job.platforms?.[0] || 'youtube',
+          youtubeFormat: job.youtubeOptions?.format || 'video',
           topic: job.topic,
           autoPickTopic: !job.topic?.trim(),
           recentTopics,
@@ -439,12 +451,15 @@ async function executeLocalAutomationJob(jobId) {
     // Generate AI image or short video in offscreen document if requested and no file already stored
     let hasMediaBlob = Boolean(job.hasMediaBlob);
     if (!hasMediaBlob && (job.mediaKind === 'image' || job.mediaKind === 'video')) {
+      emitProgress(2, 6, `Rendering AI ${job.mediaKind}...`);
       const brandLabel = settings.creatorNiche || settings.contentType || 'Nexus';
+      const aspect = job.mediaKind === 'video' && job.youtubeOptions?.format === 'video' ? '16:9' : '9:16';
       const rendered = await renderVisualViaOffscreen(
         jobId,
         job.mediaKind,
         visual || { headline: content.title, points: [content.caption?.slice(0, 50)], cta: 'Follow for more' },
-        brandLabel
+        brandLabel,
+        aspect
       );
       hasMediaBlob = true;
       await updateJob(jobId, {
@@ -466,16 +481,31 @@ async function executeLocalAutomationJob(jobId) {
       }
     }
 
+    let thumbPayload = null;
+    if (job.hasThumbBlob) {
+      const storedThumb = await getMediaBlob(`${jobId}:thumb`);
+      if (storedThumb?.blob && storedThumb.size <= MAX_MEDIA_BYTES) {
+        thumbPayload = {
+          name: storedThumb.name,
+          mimeType: storedThumb.mimeType,
+          base64: await blobToBase64(storedThumb.blob)
+        };
+      }
+    }
+
     const results = {};
     let anyAutoPosted = false;
     let anyFilled = false;
 
     for (const platform of job.platforms || []) {
       try {
+        emitProgress(2, 6, `Connecting to ${platform}...`);
         const res = await runBrowserStepForPlatform({
           platform,
           content,
           mediaPayload,
+          thumbPayload,
+          youtubeOptions: job.youtubeOptions,
           autoSubmit: Boolean(job.autoSubmit)
         });
         results[platform] = res;
@@ -488,6 +518,9 @@ async function executeLocalAutomationJob(jobId) {
 
     if (hasMediaBlob) {
       await deleteMediaBlob(jobId).catch(() => {});
+    }
+    if (job.hasThumbBlob) {
+      await deleteMediaBlob(`${jobId}:thumb`).catch(() => {});
     }
 
     const finalStatus = anyAutoPosted ? 'auto_posted' : anyFilled ? 'autofilled' : 'failed';
@@ -508,6 +541,7 @@ async function runAutopilotCycle(force = false) {
     createdAt: new Date().toISOString(),
     status: 'running',
     platforms: cfg.platforms?.length ? cfg.platforms : ['linkedin'],
+    youtubeOptions: cfg.youtubeOptions || { format: 'shorts', visibility: 'PUBLIC' },
     topic: '',
     language: settings.preferredLanguage || 'English',
     tone: settings.preferredTone || 'Engaging',

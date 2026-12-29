@@ -7,11 +7,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   (async () => {
-    const { jobId, mediaKind, visual, brandLabel } = message.payload || {};
+    const { jobId, mediaKind, visual, brandLabel, aspect } = message.payload || {};
     const file =
       mediaKind === 'video'
-        ? await renderShortVideoWebm(visual, brandLabel)
-        : await renderGraphicPng(visual, brandLabel);
+        ? await renderShortVideoWebm(visual, brandLabel, 6000, { aspect: aspect || '9:16' })
+        : await renderGraphicPng(visual, brandLabel, { aspect: aspect || '1:1' });
 
     await saveMediaBlob(jobId, file);
     sendResponse({
