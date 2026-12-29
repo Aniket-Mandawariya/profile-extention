@@ -453,7 +453,9 @@
           'a[href="#"] svg[aria-label="New post"]',
           '[aria-label="New post"]',
           'svg[aria-label="New post"]',
-          '[aria-label="Create"]'
+          '[aria-label="Create"]',
+          'svg[aria-label="Create"]',
+          'a[href="/create/select/"]'
         ], 5000)) || (await waitByText('a, span, div[role="button"]', /^create$/i, 2000));
       if (createIcon) {
         const clickable = createIcon.closest('a, button, div[role="button"]') || createIcon;
@@ -461,7 +463,8 @@
         const postSubItem = await waitByText('a, span, button, div[role="menuitem"]', /^post$/i, 1500);
         if (postSubItem) postSubItem.click();
       }
-      return Boolean(await waitForFileInput(6000, 'instagram'));
+      await waitForSelector(['div[role="dialog"] input[type="file"]', 'div[role="dialog"]'], 6000);
+      return Boolean(findFileInput('instagram'));
     }
 
     if (platform === 'linkedin') {
@@ -977,7 +980,153 @@
     return { ok: true, status: 'autofilled', notes };
   }
 
-  async function runBrowserAutomation({ content, media, mediaChunkId, thumbnail, thumbChunkId, youtubeOptions, linkedinOptions, mediaAlreadyAttachedName, autoSubmit }) {
+  async function attachInstagramMedia(media, totalSteps = 6) {
+    await ensureUploadDialogOpen('instagram');
+
+    const alreadyAdvanced = () =>
+      Boolean(
+        firstVisible([
+          'div[role="dialog"] div[aria-label*="Write a caption" i]',
+          'div[role="dialog"] textarea[aria-label*="caption" i]',
+          'div[role="dialog"] textarea'
+        ]) || findByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^(next|share|ok)$/i)
+      );
+
+    const existingInput = findFileInput('instagram');
+    if (alreadyAdvanced() && (!media?.base64 || !existingInput)) {
+      return { ok: true, fileName: media?.name || 'selected-media', alreadyOpen: true };
+    }
+
+    if (!media?.base64) {
+      return { ok: false, error: 'No media file attached yet.' };
+    }
+
+    reportProgress(3, totalSteps, `Attaching media "${media.name}"...`);
+    const fileRes = await attachMediaFile(media);
+    if (fileRes.ok) {
+      await sleep(900);
+      if (findFileInput('instagram')?.files?.length || alreadyAdvanced()) {
+        return { ok: true, fileName: media.name };
+      }
+      const dlg = firstVisible(['div[role="dialog"] form', 'div[role="dialog"]']);
+      if (dlg && tryDropFile(dlg, buildFileFromPayload(media))) {
+        await sleep(900);
+        if (alreadyAdvanced()) {
+          return { ok: true, fileName: media.name, method: 'drop' };
+        }
+      }
+    }
+
+    // Smart Wait Flow: if Instagram waits on "Select from computer", wait up to 45s for user choice
+    reportProgress(3, totalSteps, `Select "${media.name}" in Instagram (waiting)...`);
+    showToast(`Select "${media.name}" in Instagram — Nexus will click Next & Share`);
+    const waitStart = Date.now();
+    while (Date.now() - waitStart < 45000) {
+      if (alreadyAdvanced()) {
+        return { ok: true, fileName: media.name, method: 'smart_wait' };
+      }
+      await sleep(500);
+    }
+    return { ok: false, error: 'Timed out waiting for Instagram media selection.' };
+  }
+
+  async function runInstagramWorkflow({ content, resolvedMedia, instagramOptions = {}, mediaAlreadyAttachedName, autoSubmit, notes }) {
+    const totalSteps = 6;
+    reportProgress(3, totalSteps, 'Opening Instagram Create modal...');
+    await ensureUploadDialogOpen('instagram');
+
+    if (!mediaAlreadyAttachedName) {
+      const igFileRes = await attachInstagramMedia(resolvedMedia, totalSteps);
+      if (igFileRes.ok) {
+        if (igFileRes.fileName) notes.push(`attached ${igFileRes.fileName}`);
+      } else if (igFileRes.error) {
+        notes.push(igFileRes.error);
+      }
+    }
+
+    // Dismiss optional "Video posts are now shared as reels" popup
+    const reelsOkBtn = findByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^ok$/i);
+    if (reelsOkBtn && isButtonEnabled(reelsOkBtn)) {
+      reelsOkBtn.click();
+      await sleep(600);
+    }
+
+    reportProgress(4, totalSteps, 'Stepping Crop & Edit screens...');
+    for (let step = 0; step < 2; step += 1) {
+      if (
+        firstVisible([
+          'div[role="dialog"] div[aria-label*="Write a caption" i]',
+          'div[role="dialog"] textarea[aria-label*="caption" i]',
+          'div[role="dialog"] textarea'
+        ])
+      ) {
+        break;
+      }
+      await sleep(500);
+      const laterOkBtn = findByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^ok$/i);
+      if (laterOkBtn && isButtonEnabled(laterOkBtn)) {
+        laterOkBtn.click();
+        await sleep(500);
+      }
+      const nextBtn = await waitForEnabledButton([], /^next$/i, 3500);
+      if (nextBtn) {
+        nextBtn.click();
+        await sleep(650);
+      } else {
+        break;
+      }
+    }
+
+    reportProgress(5, totalSteps, 'Filling caption & hashtags...');
+    await waitForSelector([
+      'div[role="dialog"] div[aria-label*="Write a caption" i]',
+      'div[role="dialog"] textarea[aria-label*="caption" i]',
+      'div[role="dialog"] textarea'
+    ], 5000);
+
+    const fillRes = autofillUpload(content || {});
+    if (fillRes.ok) {
+      notes.push(...fillRes.filled);
+
+      if (instagramOptions?.location) {
+        const locInput = firstVisible([
+          'div[role="dialog"] input[name="creation-location-input"]',
+          'div[role="dialog"] input[placeholder*="Add location" i]',
+          'div[role="dialog"] input[aria-label*="Add location" i]'
+        ]);
+        if (locInput && setEditableValue(locInput, instagramOptions.location)) {
+          await sleep(700);
+          const firstLocOption = firstVisible([
+            'div[role="dialog"] [role="listbox"] button',
+            'div[role="dialog"] button[role="option"]'
+          ]);
+          if (firstLocOption) firstLocOption.click();
+          notes.push('location');
+        }
+      }
+
+      if (autoSubmit) {
+        reportProgress(6, totalSteps, 'Clicking Share on Instagram...');
+        await sleep(500);
+        const shareBtn = await waitForEnabledButton([], /^share$/i, 5000);
+        if (shareBtn) {
+          shareBtn.click();
+          showToast('Shared on Instagram!');
+          reportProgress(6, totalSteps, 'Shared on Instagram!');
+          return { ok: true, status: 'auto_posted', notes };
+        }
+        notes.push('Share button stayed disabled or not found');
+      }
+
+      showToast('Instagram post ready — review & click Share');
+      return { ok: true, status: 'autofilled', notes };
+    }
+
+    showToast('Instagram Create opened — select media, then click Run');
+    return { ok: true, status: 'ready_for_file', notes: notes.length ? notes : ['Create modal opened.'] };
+  }
+
+  async function runBrowserAutomation({ content, media, mediaChunkId, thumbnail, thumbChunkId, youtubeOptions, linkedinOptions, instagramOptions, mediaAlreadyAttachedName, autoSubmit }) {
     const resolvedMedia = resolveMediaPayload(media, mediaChunkId);
     const resolvedThumb = resolveMediaPayload(thumbnail, thumbChunkId);
     const platform = detectPlatform();
@@ -1009,54 +1158,14 @@
     }
 
     if (platform === 'instagram') {
-      await ensureUploadDialogOpen('instagram');
-
-      if (resolvedMedia?.base64) {
-        const fileRes = await attachMediaFile(resolvedMedia);
-        if (fileRes.ok) {
-          notes.push(`attached ${resolvedMedia.name}`);
-          await sleep(900);
-          if (findFileInput('instagram') && !firstVisible(['div[role="dialog"] button, div[role="dialog"] div[role="button"]'])) {
-            const dlg = firstVisible(['div[role="dialog"] form', 'div[role="dialog"]']);
-            if (dlg) tryDropFile(dlg, buildFileFromPayload(resolvedMedia));
-          }
-          for (let step = 0; step < 2; step += 1) {
-            await sleep(1000);
-            const nextBtn = await waitByText('div[role="dialog"] button, div[role="dialog"] div[role="button"]', /^next$/i, 3000);
-            if (nextBtn) {
-              nextBtn.click();
-            } else {
-              break;
-            }
-          }
-          await waitForSelector(['div[role="dialog"] div[aria-label*="Write a caption" i]', 'div[role="dialog"] textarea'], 5000);
-        } else {
-          notes.push('Instagram file input not detected');
-        }
-      }
-
-      const fillRes = autofillUpload(content || {});
-      if (fillRes.ok) {
-        notes.push(...fillRes.filled);
-        if (autoSubmit) {
-          await sleep(600);
-          const shareBtn = await waitForEnabledButton(
-            ['div[role="dialog"] button, div[role="dialog"] div[role="button"]'],
-            /^share$/i,
-            4000
-          );
-          if (shareBtn) {
-            shareBtn.click();
-            showToast('Shared on Instagram!');
-            return { ok: true, status: 'auto_posted', notes };
-          }
-        }
-        showToast('Instagram post ready — click Share');
-        return { ok: true, status: 'autofilled', notes };
-      }
-
-      showToast('Instagram Create opened — select media, then click Autofill');
-      return { ok: true, status: 'ready_for_file', notes: notes.length ? notes : ['Create modal opened.'] };
+      return runInstagramWorkflow({
+        content,
+        resolvedMedia,
+        instagramOptions,
+        mediaAlreadyAttachedName,
+        autoSubmit,
+        notes
+      });
     }
 
     const fallbackFill = autofillUpload(content || {});
@@ -1161,6 +1270,9 @@
         }
         case 'ENSURE_LINKEDIN_DIALOG':
           sendResponse({ ok: Boolean(await ensureLinkedInPostDialogOpen()) });
+          break;
+        case 'ENSURE_INSTAGRAM_DIALOG':
+          sendResponse({ ok: Boolean(await ensureUploadDialogOpen('instagram')) });
           break;
         case 'RUN_BROWSER_AUTOMATE':
           sendResponse(await runBrowserAutomation(message.payload || {}));

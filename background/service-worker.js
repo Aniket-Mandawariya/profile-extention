@@ -328,8 +328,27 @@ async function dropOrAttachInMainWorld(tabId, platform, mediaPayload) {
           queryAllDeep('div[role="dialog"]')[0];
         if (editor && fireDrop(editor)) {
           await sleep(1000);
-          const preview = queryAllDeep('div[role="dialog"] img, div[role="dialog"] video, div[role="dialog"] .share-creation-state__preview')[0];
+        const preview = queryAllDeep('div[role="dialog"] img, div[role="dialog"] video, div[role="dialog"] .share-creation-state__preview')[0];
           if (preview) return { ok: true, method: 'main_drop' };
+        }
+      }
+
+      if (plat === 'instagram') {
+        for (const host of queryAllDeep('div[role="dialog"]')) {
+          const inputs = queryAllDeep('input[type="file"]', host);
+          if (inputs.length > 0 && attachInput(inputs[inputs.length - 1])) {
+            return { ok: true, method: 'main_input' };
+          }
+        }
+        const dlgForm = queryAllDeep('div[role="dialog"] form')[0] || queryAllDeep('div[role="dialog"]')[0];
+        if (dlgForm && fireDrop(dlgForm)) {
+          await sleep(1000);
+          const progressed =
+            queryAllDeep('div[role="dialog"] button, div[role="dialog"] div[role="button"]').some((b) =>
+              /^(next|ok|share)$/i.test((b.innerText || b.textContent || '').trim())
+            ) ||
+            queryAllDeep('div[role="dialog"] div[aria-label*="Write a caption" i], div[role="dialog"] textarea').length > 0;
+          if (progressed) return { ok: true, method: 'main_drop' };
         }
       }
       return { ok: false };
@@ -364,7 +383,7 @@ async function prepareMediaArgsForTab(tab, mediaPayload, keyName = 'media', chun
   return { [chunkKeyName]: chunkId };
 }
 
-async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, linkedinOptions, autoSubmit }) {
+async function runBrowserStepForPlatform({ platform, content, mediaPayload, thumbPayload, youtubeOptions, linkedinOptions, instagramOptions, autoSubmit }) {
   const tab = await getOrOpenPlatformTab(platform);
   if (platform === 'linkedin' && mediaPayload?.base64) {
     await sendToTab(tab.id, tab.url, { type: 'ENSURE_LINKEDIN_DIALOG' }).catch(() => {});
@@ -383,6 +402,23 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, thum
     }
   }
 
+  if (platform === 'instagram' && mediaPayload?.base64) {
+    await sendToTab(tab.id, tab.url, { type: 'ENSURE_INSTAGRAM_DIALOG' }).catch(() => {});
+    const mainRes = await dropOrAttachInMainWorld(tab.id, 'instagram', mediaPayload).catch(() => ({ ok: false }));
+    if (mainRes?.ok) {
+      return sendToTab(tab.id, tab.url, {
+        type: 'RUN_BROWSER_AUTOMATE',
+        payload: {
+          content,
+          media: null,
+          instagramOptions: instagramOptions || {},
+          mediaAlreadyAttachedName: mediaPayload.name,
+          autoSubmit: Boolean(autoSubmit)
+        }
+      });
+    }
+  }
+
   const mediaArgs = await prepareMediaArgsForTab(tab, mediaPayload, 'media', 'mediaChunkId');
   const thumbArgs = await prepareMediaArgsForTab(tab, thumbPayload, 'thumbnail', 'thumbChunkId');
   return sendToTab(tab.id, tab.url, {
@@ -393,6 +429,7 @@ async function runBrowserStepForPlatform({ platform, content, mediaPayload, thum
       ...thumbArgs,
       youtubeOptions: youtubeOptions || {},
       linkedinOptions: linkedinOptions || {},
+      instagramOptions: instagramOptions || {},
       autoSubmit: Boolean(autoSubmit)
     }
   });
@@ -429,6 +466,7 @@ async function executeLocalAutomationJob(jobId) {
         {
           platform: job.platforms?.[0] || 'youtube',
           youtubeFormat: job.youtubeOptions?.format || 'video',
+          instagramFormat: job.instagramOptions?.format || 'auto',
           topic: job.topic,
           autoPickTopic: !job.topic?.trim(),
           recentTopics,
@@ -450,15 +488,24 @@ async function executeLocalAutomationJob(jobId) {
       await updateJob(jobId, { content, topic: job.topic || generated.pickedTopic || '' });
     }
 
-    // Generate AI image or short video in offscreen document if requested and no file already stored
+    // Generate AI image or short video in offscreen document if requested (or needed for Instagram) and no file already stored
     let hasMediaBlob = Boolean(job.hasMediaBlob);
-    if (!hasMediaBlob && (job.mediaKind === 'image' || job.mediaKind === 'video')) {
-      emitProgress(2, 6, `Rendering AI ${job.mediaKind}...`);
+    const effectiveMediaKind =
+      !hasMediaBlob && job.platforms?.includes('instagram') && (!job.mediaKind || job.mediaKind === 'none')
+        ? (job.instagramOptions?.format === 'reel' ? 'video' : 'image')
+        : job.mediaKind;
+    if (!hasMediaBlob && (effectiveMediaKind === 'image' || effectiveMediaKind === 'video')) {
+      emitProgress(2, 6, `Rendering AI ${effectiveMediaKind}...`);
       const brandLabel = settings.creatorNiche || settings.contentType || 'Nexus';
-      const aspect = job.mediaKind === 'video' && job.youtubeOptions?.format === 'video' ? '16:9' : '9:16';
+      const aspect =
+        effectiveMediaKind === 'image'
+          ? '1:1'
+          : effectiveMediaKind === 'video' && job.youtubeOptions?.format === 'video'
+            ? '16:9'
+            : '9:16';
       const rendered = await renderVisualViaOffscreen(
         jobId,
-        job.mediaKind,
+        effectiveMediaKind,
         visual || { headline: content.title, points: [content.caption?.slice(0, 50)], cta: 'Follow for more' },
         brandLabel,
         aspect
@@ -514,6 +561,7 @@ async function executeLocalAutomationJob(jobId) {
           thumbPayload,
           youtubeOptions: job.youtubeOptions,
           linkedinOptions: job.linkedinOptions,
+          instagramOptions: job.instagramOptions,
           autoSubmit: Boolean(job.autoSubmit)
         });
         results[platform] = res;
@@ -550,6 +598,7 @@ async function runAutopilotCycle(force = false) {
     status: 'running',
     platforms: cfg.platforms?.length ? cfg.platforms : ['linkedin'],
     youtubeOptions: cfg.youtubeOptions || { format: 'shorts', visibility: 'PUBLIC' },
+    instagramOptions: cfg.instagramOptions || { format: 'auto', location: '' },
     linkedinOptions: cfg.linkedinOptions || { format: 'auto', audience: 'ANYONE' },
     topic: '',
     language: settings.preferredLanguage || 'English',

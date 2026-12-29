@@ -71,6 +71,7 @@ function switchTab(tabName) {
 function syncPlatformUi() {
   const checked = Array.from(document.querySelectorAll('input[name="autoPlat"]:checked')).map((el) => el.value);
   $('youtubeOptionsBox').classList.toggle('hidden', !checked.includes('youtube'));
+  $('instagramOptionsBox').classList.toggle('hidden', !checked.includes('instagram'));
   $('linkedinOptionsBox').classList.toggle('hidden', !checked.includes('linkedin'));
 }
 
@@ -272,6 +273,8 @@ async function generateAiMediaPreview(kind) {
       task: 'upload_pack',
       payload: {
         platform: getPrimaryPlatform(),
+        youtubeFormat: $('ytFormatSelect').value,
+        instagramFormat: $('igFormatSelect').value,
         language: $('uploadLanguage').value,
         tone: $('uploadTone').value,
         topic: $('uploadTopic').value,
@@ -378,17 +381,23 @@ async function runUnifiedPost() {
             format: $('ytFormatSelect').value,
             visibility: $('ytVisibilitySelect').value
           },
+          instagramOptions: {
+            format: $('igFormatSelect').value,
+            location: $('igLocationInput').value.trim()
+          },
           linkedinOptions: {
             format: $('liFormatSelect').value,
             audience: $('liAudienceSelect').value
           },
           mediaKind: platforms.includes('youtube') && $('autoMediaKind').value === 'none'
             ? 'video'
-            : platforms.includes('linkedin') && $('liFormatSelect').value === 'image'
-              ? 'image'
-              : platforms.includes('linkedin') && $('liFormatSelect').value === 'video'
-                ? 'video'
-                : ($('autoMediaKind').value || 'none'),
+            : platforms.includes('instagram') && $('autoMediaKind').value === 'none'
+              ? ($('igFormatSelect').value === 'reel' ? 'video' : 'image')
+              : platforms.includes('linkedin') && $('liFormatSelect').value === 'image'
+                ? 'image'
+                : platforms.includes('linkedin') && $('liFormatSelect').value === 'video'
+                  ? 'video'
+                  : ($('autoMediaKind').value || 'none'),
           autoSubmit
         }
       });
@@ -416,10 +425,15 @@ async function runUnifiedPost() {
     const jobId = crypto.randomUUID();
     const topicText = $('uploadTopic').value.trim();
     const youtubeSelected = platforms.includes('youtube');
+    const instagramSelected = platforms.includes('instagram');
     const linkedinSelected = platforms.includes('linkedin');
     const youtubeOptions = {
       format: $('ytFormatSelect').value,
       visibility: $('ytVisibilitySelect').value
+    };
+    const instagramOptions = {
+      format: $('igFormatSelect').value,
+      location: $('igLocationInput').value.trim()
     };
     const linkedinOptions = {
       format: $('liFormatSelect').value,
@@ -464,6 +478,7 @@ async function runUnifiedPost() {
         payload: {
           platform: platforms[0] || 'youtube',
           youtubeFormat: youtubeOptions.format,
+          instagramFormat: instagramOptions.format,
           language: $('uploadLanguage').value,
           tone: $('uploadTone').value,
           topic: topicText,
@@ -487,7 +502,7 @@ async function runUnifiedPost() {
       };
 
       const brandLabel = state.settings?.creatorNiche || state.settings?.contentType || 'Nexus';
-      // Auto-render AI media when YouTube is picked without video, or LinkedIn format requests AI Image/Video
+      // Auto-render AI media when YouTube/Instagram need media, or LinkedIn requests AI Image/Video
       if (youtubeSelected && !hasMediaBlob && !oversizedMedia) {
         showProgress(2, 6, `Rendering AI YouTube ${youtubeOptions.format === 'shorts' ? 'Short (9:16)' : 'Video (16:9)'}...`);
         const autoVid = await renderShortVideoWebm(
@@ -497,6 +512,14 @@ async function runUnifiedPost() {
           { aspect: youtubeOptions.format === 'shorts' ? '9:16' : '16:9' }
         );
         await saveMediaBlob(jobId, autoVid);
+        hasMediaBlob = true;
+      } else if (instagramSelected && !hasMediaBlob && !oversizedMedia) {
+        const isReel = instagramOptions.format === 'reel';
+        showProgress(2, 6, `Rendering AI Instagram ${isReel ? 'Reel (9:16)' : 'Image (1:1)'}...`);
+        const autoIgMedia = isReel
+          ? await renderShortVideoWebm(visual || { headline: content.title, cta: 'Save & Share!' }, brandLabel, 6000, { aspect: '9:16' })
+          : await renderGraphicPng(visual || { headline: content.title, cta: 'Save & Share!' }, brandLabel, { aspect: '1:1' });
+        await saveMediaBlob(jobId, autoIgMedia);
         hasMediaBlob = true;
       } else if (linkedinSelected && !hasMediaBlob && !oversizedMedia && (linkedinOptions.format === 'image' || linkedinOptions.format === 'video')) {
         showProgress(2, 5, `Rendering AI LinkedIn ${linkedinOptions.format === 'video' ? 'Video' : 'Image'}...`);
@@ -518,6 +541,7 @@ async function runUnifiedPost() {
         scheduledAt,
         platforms,
         youtubeOptions,
+        instagramOptions,
         linkedinOptions,
         topic: pickedTopic,
         language: $('uploadLanguage').value,
